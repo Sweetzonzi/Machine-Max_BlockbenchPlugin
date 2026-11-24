@@ -1,6 +1,6 @@
 'use strict';
 
-// 内置内容包同步回归：上游 8e9a5263 的 61 个子系统定义 / 28 个连接点 / 投射物顶层 schema。
+// 内置内容包同步回归：上游的 62 个子系统定义 / 29 个连接点 / 投射物顶层 schema。
 // 只检查 vendored 快照，不依赖构建注入的 __BUILTIN_*__ 常量。
 
 const { describe, test, expect } = require('bun:test');
@@ -50,16 +50,21 @@ describe('builtin 内容包同步', () => {
     test('连接点已同步（含通用 X/Y 轴铰链），track_drive 默认控制频道并入 car_control', () => {
         const connectors = fs.readdirSync(path.join(ROOT, 'connectors'))
             .filter((name) => name.endsWith('.json'));
-        expect(connectors).toHaveLength(28);
+        expect(connectors).toHaveLength(29);
 
         for (const id of [
             'track_idler_left', 'track_idler_right',
             'track_road_wheel_left', 'track_road_wheel_right',
             'track_sprocket_left', 'track_sprocket_right',
-            'hinge_x', 'hinge_y',
+            'hinge_x', 'hinge_y', 'fixed_rigid',
         ]) {
             expect(connectors).toContain(id + '.json');
         }
+
+        // 刚性固定对接面：Advanced + 不配 joint_attrs（六轴锁止由默认值给出）
+        const fixedRigid = readJsonc(path.join(ROOT, 'connectors', 'fixed_rigid.json'));
+        expect(fixedRigid.type).toBe('Advanced');
+        expect(fixedRigid).not.toHaveProperty('joint_attrs');
 
         // 通用铰链：X 轴用于舱盖等，Y 轴用于车门等，均为 Advanced + 单轴 joint_attrs。
         const hingeX = readJsonc(path.join(ROOT, 'connectors', 'hinge_x.json'));
@@ -287,5 +292,36 @@ describe('builtin 内容包同步', () => {
         // 轮式连接点用「下限高于上限」表达绕 X 轴自由滚动
         const wheel = readJsonc(path.join(ROOT, 'connectors', 'light_left_wheel.json'));
         expect(wheel.joint_attrs.xr).toEqual({ lower_limit: 1, upper_limit: -1 });
+    });
+
+    test('上游 01224841：锁扣 schema 进快照，分离冲量四字段齐全', () => {
+        for (const locale of ['en_us', 'zh_cn']) {
+            const schemas = path.join(ROOT, 'docs', locale, 'schemas', 'subsystem');
+
+            const dynamic = readJsonc(path.join(schemas, 'dynamic', 'coupler_dynamic_attr.schema.json'));
+            expect(dynamic.required).toEqual(['type', 'definition', 'connector']);
+            expect(Object.keys(dynamic.properties)).toEqual(['type', 'definition', 'connector']);
+
+            const stat = readJsonc(path.join(schemas, 'static', 'coupler_static_attr.schema.json'));
+            expect(stat.required).toEqual([
+                'type', 'capture_distance', 'lock_distance', 'lock_angle_tolerance',
+            ]);
+            // 分离冲量：默认 8 N·s（0 关闭），方向缺省取「宿主质心指向分离点」
+            expect(stat.properties.separation_impulse.default).toBe(8);
+            expect(stat.properties.separation_command_only.default).toBe(false);
+            expect(stat.properties.separation_apply_on_center.default).toBe(false);
+            expect(stat.properties.separation_direction.allOf[0].$ref)
+                .toBe('../../base/axis.schema.json');
+            // 冲量对质量是盲的：车门这类轻件才适合默认值，重件必须自己标定
+            expect(stat.properties.separation_impulse.description).toContain('N·s');
+
+            // 分派 schema 认得这个类型：枚举里有一项，if/then 指向该类型的 schema
+            const dynamicDispatch = readJsonc(path.join(schemas, 'subsystem_dynamic_attr.schema.json'));
+            const staticDispatch = readJsonc(path.join(schemas, 'subsystem_static_attr.schema.json'));
+            expect(dynamicDispatch.properties.type.anyOf[0].enum).toContain('machine_max:coupler');
+            expect(staticDispatch.properties.type.anyOf[0].enum).toContain('machine_max:coupler');
+            expect(JSON.stringify(dynamicDispatch)).toContain('dynamic/coupler_dynamic_attr.schema.json');
+            expect(JSON.stringify(staticDispatch)).toContain('static/coupler_static_attr.schema.json');
+        }
     });
 });

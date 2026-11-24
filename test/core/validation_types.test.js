@@ -146,11 +146,11 @@ describe('collectIssues：已退役 / 未知的子系统类型', () => {
     });
 });
 
-describe('collectIssues：驱动连接点必须是 Advanced', () => {
+describe('collectIssues：驱动与锁扣的连接点约束', () => {
     const SP_KEY = 'sub_part.machine_max.main';
     const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-advanced-'));
 
-    /** 建一个只含连接点与关节执行器型号的最小内容包 */
+    /** 建一个只含连接点、关节执行器与锁扣型号的最小内容包 */
     function makePack() {
         const root = path.join(TMP_ROOT, 'pack');
         const write = (rel, data) => {
@@ -166,6 +166,12 @@ describe('collectIssues：驱动连接点必须是 Advanced', () => {
         write('subsystems/joint_driver/rotation.json', {
             type: 'machine_max:joint_driver',
             axes: { YR: { max_force: 250, max_speed: 180 } },
+        });
+        write('subsystems/coupler/latch.json', {
+            type: 'machine_max:coupler',
+            capture_distance: 0.04,
+            lock_distance: 0.015,
+            lock_angle_tolerance: 3.0,
         });
         return root;
     }
@@ -209,6 +215,97 @@ describe('collectIssues：驱动连接点必须是 Advanced', () => {
 
     test('Advanced 连接点不报', () => {
         expect(issuesOfCode(configWith('machine_max:hinge_advanced'))).toHaveLength(0);
+    });
+
+    /**
+     * 在同一子零件上挂锁扣：`second` 为真时挂两个，两者都绑同一个连接点。
+     * @param {string} connectorDefId
+     * @param {{internal?: boolean, second?: boolean}} [options]
+     */
+    function couplerConfig(connectorDefId, options) {
+        const opts = options || {};
+        const cfg = helpers.createConfig({ contentPackPath: makePack() });
+        const sp = cfg.parts.hull.variants.default.sub_parts[SP_KEY];
+        sp.connectors['connector.machine_max.latch'] = {
+            locator: 'latch',
+            definition: connectorDefId,
+            signal_targets: {},
+            signal_translations: {},
+            power_target: '',
+            internal: opts.internal === true,
+            overwrite: null,
+        };
+        const names = opts.second
+            ? ['subsystem.machine_max.latch_a', 'subsystem.machine_max.latch_b']
+            : ['subsystem.machine_max.latch'];
+        for (const name of names) {
+            sp.subsystems[name] = {
+                type: 'machine_max:coupler',
+                definition: 'machine_max:latch',
+                connector: 'connector.machine_max.latch',
+            };
+        }
+        cpm.invalidateCache();
+        return cfg;
+    }
+
+    function couplerIssues(cfg, code) {
+        return collectIssues(cfg).filter(function (p) { return p.code === code; });
+    }
+
+    test('锁扣绑 Advanced 连接点（各绑各的端点）不报', () => {
+        const cfg = couplerConfig('machine_max:hinge_advanced');
+        const sp = cfg.parts.hull.variants.default.sub_parts[SP_KEY];
+        sp.connectors['connector.machine_max.latch_2'] = {
+            locator: 'latch_2',
+            definition: 'machine_max:hinge_advanced',
+            signal_targets: {},
+            signal_translations: {},
+            power_target: '',
+            internal: false,
+            overwrite: null,
+        };
+        sp.subsystems['subsystem.machine_max.latch_2'] = {
+            type: 'machine_max:coupler',
+            definition: 'machine_max:latch',
+            connector: 'connector.machine_max.latch_2',
+        };
+        const codes = collectIssues(cfg).map(function (p) { return p.code; });
+        expect(codes).not.toContain('subsystem_connector_internal');
+        expect(codes).not.toContain('subsystem_connector_shared');
+        expect(codes).not.toContain('subsystem_connector_not_advanced');
+    });
+
+    test('锁扣绑 Simple 连接点仍走 Advanced 那一档', () => {
+        const issues = couplerIssues(couplerConfig('machine_max:hinge_simple'),
+            'subsystem_connector_not_advanced');
+        expect(issues).toHaveLength(1);
+        expect(issues[0].severity).toBe('error');
+        expect(issues[0].path.itemKey).toBe('subsystem.machine_max.latch');
+        expect(issues[0].path.field).toBe('connector');
+    });
+
+    test('锁扣绑 internal 连接点报 error（内部连接点永久、不可解扣）', () => {
+        const issues = couplerIssues(
+            couplerConfig('machine_max:hinge_advanced', { internal: true }),
+            'subsystem_connector_internal');
+        expect(issues).toHaveLength(1);
+        expect(issues[0].severity).toBe('error');
+        expect(issues[0].message).toContain('internal');
+        expect(issues[0].path.scope).toBe('subsystem');
+        expect(issues[0].path.itemKey).toBe('subsystem.machine_max.latch');
+        expect(issues[0].path.field).toBe('connector');
+    });
+
+    test('两个锁扣抢同一连接点报 error，指后一个并点出先占的', () => {
+        const issues = couplerIssues(
+            couplerConfig('machine_max:hinge_advanced', { second: true }),
+            'subsystem_connector_shared');
+        expect(issues).toHaveLength(1);
+        expect(issues[0].severity).toBe('error');
+        expect(issues[0].path.itemKey).toBe('subsystem.machine_max.latch_b');
+        expect(issues[0].message).toContain('subsystem.machine_max.latch_a');
+        expect(issues[0].message).toContain('connector.machine_max.latch');
     });
 
     afterAll(() => {

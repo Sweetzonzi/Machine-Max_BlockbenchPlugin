@@ -98,7 +98,7 @@ var MM_SUBSYSTEM_PANEL_OPTIONS = {
             return Object.keys(this.filteredSubsystemDefs).length;
         },
         /**
-         * 连接点候选：需要连接点的类型（轮/履带/炮塔/关节驱动）只能绑 Advanced。
+         * 连接点候选：需要连接点的类型（轮/履带/炮塔/关节驱动/锁扣）只能绑 Advanced。
          * Simple 连接点从候选中隐藏（当前已选中的那条仍保留，并标注原因，
          * 避免下拉框显示空白、作者不知道错在哪）。
          * 连接点型号定义缺失时无法判断类型，照常全部列出。

@@ -105,7 +105,20 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //                 车门 / 后备箱等交互与子系统译名。连接点与 lang 都不进 field_specs；
 //              6) HUD 文档与 documents/ 模板、huds/aui_weapon_live.json 随上游更新，
 //                 属随包内容。
-const UPSTREAM_REVISION = '4fcd56e6';
+//   01224841 — 新增正式子系统 machine_max:coupler（锁扣）：动态属性 definition +
+//              connector（指向同子零件的高级连接点，且该连接点不能是 internal；
+//              一个高级连接点最多挂一个锁扣），静态属性是吸合范围 capture_distance /
+//              锁止窗口 lock_distance / 合拢力上限 max_capture_force / 相向法线容差
+//              lock_angle_tolerance / 锁止相对速率 max_lock_speed / 重武装倍率
+//              rearm_distance_multiplier，外加分离冲量一组（separation_impulse、
+//              separation_direction、separation_command_only、
+//              separation_apply_on_center）与 sounds。上游
+//              CouplerSubsystemAttr.validate 同样要求 Advanced，并在 internal 连接点
+//              或同子零件内两个锁扣抢同一连接点时抛 PackContentException，整份零件
+//              定义解码失败——field_specs 因此多出这一整个类型；连接点侧新增内置型号
+//              fixed_rigid（Advanced，六轴锁止，连接点不进 field_specs），
+//              rotation_joint_driver 的注释随盖板弹簧重标定更新，属随包内容。
+const UPSTREAM_REVISION = '01224841';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;

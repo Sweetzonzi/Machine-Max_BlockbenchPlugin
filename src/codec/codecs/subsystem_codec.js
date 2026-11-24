@@ -1,5 +1,5 @@
 // 文件: src/codec/codecs/subsystem_codec.js
-// 用途: 23 种正式子系统类型的独立 codec + SubsystemDispatchCodec（按 type 字段路由）
+// 用途: 24 种正式子系统类型的独立 codec + SubsystemDispatchCodec（按 type 字段路由）
 // 所属模块: MachineMax Blockbench 插件
 //
 // 字段定义与 src/core/subsystem_types.js 中 dynamicFields 一一对应。
@@ -163,6 +163,23 @@ const TransmissionCodec = Codec.record({
  * subsystem_connector_not_advanced）。
  */
 const JointDriverCodec = Codec.record({
+    definition: Codec.STRING.field(),
+    connector:  Codec.STRING.field(),
+});
+
+/**
+ * CouplerCodec — 锁扣
+ * 字段: definition, connector
+ *
+ * connector 指向本子零件上的一个**高级**连接点作为主动端，被动端不配置
+ * （运行时在同一载具内按几何发现最近的兼容简单端）。上游
+ * CouplerSubsystemAttr.validate 除 requireAdvancedConnector 外还拒绝两件事：
+ * 绑到 internal 连接点（内部连接点按定义永久、不可解扣），以及同子零件内两个
+ * 锁扣抢同一个连接点——两者都抛 PackContentException，整份零件定义在双端消失
+ * （见 services/validate.js 的 subsystem_connector_internal /
+ * subsystem_connector_shared）。
+ */
+const CouplerCodec = Codec.record({
     definition: Codec.STRING.field(),
     connector:  Codec.STRING.field(),
 });
@@ -333,6 +350,7 @@ const SUBSYSTEM_CODECS = {
     'machine_max:gearbox':              GearboxCodec,
     'machine_max:transmission':         TransmissionCodec,
     'machine_max:joint_driver':         JointDriverCodec,
+    'machine_max:coupler':              CouplerCodec,
     'machine_max:car_controller':       CarControllerCodec,
     'machine_max:motorbike_controller': MotorbikeControllerCodec,
     'machine_max:wheel_driver':         WheelDriverCodec,
@@ -394,6 +412,7 @@ if (typeof module !== 'undefined' && module.exports) {
         MotorbikeControllerCodec,
         TransmissionCodec,
         JointDriverCodec,
+        CouplerCodec,
         CameraCodec,
         TurretDriverCodec,
         WeaponControllerCodec,

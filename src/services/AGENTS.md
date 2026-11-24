@@ -51,6 +51,7 @@ src/services/
 - **配置引用的解析域分两档**（docs/13 §5.4、D34）：`signal_targets` 系列在**整个 Part**（同变体全部子零件）内解析，合法目标 = 子系统 / 连接点 / `local` / `global`；`power_output`、`power_outputs` 的 key、`power_target`、`hit_boxes[*].subsystem`、`subsystems[*].connector` 只在所属子零件内解析。依据是上游 `ISignalSender#setTargetFromNames`（遍历 `subParts`）与 `findOwnSubsystem` 的分工。
 - **交互区不是信号接收者**：`InteractBox` 只实现 `ISignalSender`（只发不收），上游记 ERROR 并丢弃这一跳。`refs.resolveConfigRefs` 把命中交互区的信号目标放进 `invalid`，`collectIssues` 报 warning `interact_box_as_signal_target`（不阻断导出；导入也不因它整件失败）。
 - **视点发现表（`camera_discovery_targets`）另有三条 warning**：`_collectViewpointDiscoveryIssues` 检查频道与取值域——频道写成 `camera_sight`（视点未声明时的默认值，等于全车所有视点）、具名目标不是 `machine_max:camera` / `machine_max:sight`、走 `local`/`global` 广播的频道没有任何视点在自己的 `discovery_inputs` 里声明。三种失效在上游都只表现为"少一个视角"且没有日志，所以只能提示、不阻断；上游 `content-check.gradle` 第 16 节按同一口径检查内容包。目标不存在仍由 `dangling_signal_target` 报 error，不重复报。
+- **子系统绑定的连接点类型**：`_collectConnectorKindIssue` 对任何 `needsConnector(type)` 的实例判「存在、型号可解析、但不是 Advanced」，报 error `subsystem_connector_not_advanced`（上游 `requireAdvancedConnector` 抛 `PackContentException`，整份零件定义双端消失）。锁扣另有两档独占约束 `_collectCouplerIssues`：绑 `internal: true` 的连接点报 `subsystem_connector_internal`，同子零件内两个锁扣抢同一连接点报 `subsystem_connector_shared`（两者上游同样抛错）。
 - **三类名字（子系统 / 连接点 / 交互区）的唯一性按 Part 判**：`_collectNameConflicts` 一次遍历全部子零件、三类名字共用一张表，报 `duplicate_name`（error）。上游解码期同样判重，重名会让整份零件定义在双端消失。
 - **加载会原样保留坏节点**（`doc/load.js`）：遍历配置时不要假设 `parts[x]` / `variants[x]` / `sub_parts[x]` / 容器是对象，用 `_isObject` 先判形状并按条目报问题，不要抛异常。
 - 新增服务后同步 `docs/13` §8 与根 `AGENTS.md` 的导入图。

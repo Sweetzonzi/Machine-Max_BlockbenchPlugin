@@ -186,7 +186,7 @@ function _collectNameConflicts(partId, vName, subParts, problems) {
 /**
  * 子系统绑定的连接点必须是 Advanced。
  *
- * 上游 wheel_driver / track_drive / turret_driver / joint_driver 的
+ * 上游 wheel_driver / track_drive / turret_driver / joint_driver / coupler 的
  * `validate()` 都调 `requireAdvancedConnector`：连接点是 Simple 时抛
  * `PackContentException`，整份零件定义在双端消失。连接点不存在 /
  * 连接点型号定义不存在已由 dangling_signal_target / definition_ref_missing
@@ -223,6 +223,64 @@ function _collectConnectorKindIssue(partId, vName, spKey, ssName, ss, subPart, c
         + '否则上游解码会拒绝整份零件定义',
         _mkPath('subsystem', partId, vName, spKey, ssName, null, 'connector')
     ));
+}
+
+/**
+ * 锁扣（`machine_max:coupler`）的两条独占约束。
+ *
+ * 上游 `CouplerSubsystemAttr.validate` 在 `requireAdvancedConnector` 之外还拒绝两件事，
+ * 两者都抛 `PackContentException`，整份零件定义在双端消失：
+ *
+ * 1. 主动端绑到 internal 连接点——内部连接点按定义永久且不可解扣，与锁扣语义互斥；
+ * 2. 同子零件内两个锁扣抢同一个高级连接点——主动端按连接点名唯一，两个锁扣
+ *    无法表达同一端点。作用域是子零件：车体一处装四扇门的锁扣，只要各绑各的
+ *    连接点就互不冲突。
+ *
+ * 连接点不存在 / 型号缺失 / 不是 Advanced 已由前面的几档报出，这里只判这两条。
+ *
+ * @param {string} partId
+ * @param {string} vName
+ * @param {string} spKey
+ * @param {object} subPart - 所属子零件配置
+ * @param {Array} problems
+ */
+function _collectCouplerIssues(partId, vName, spKey, subPart, problems) {
+    var subsystems = _isObject(subPart.subsystems) ? subPart.subsystems : {};
+    var conns = _isObject(subPart.connectors) ? subPart.connectors : {};
+    var where = '零件 "' + partId + '"/' + vName + ' 子零件 "' + spKey + '"';
+    var ownerByConnector = {};
+
+    Object.keys(subsystems).forEach(function (ssName) {
+        var ss = subsystems[ssName];
+        if (!_isObject(ss) || ss.type !== 'machine_max:coupler') return;
+        // 连接点为空由 required 字段那一档报，这里不重复
+        if (isMissingValue(ss.connector)) return;
+        var connector = ss.connector;
+
+        var conn = conns[connector];
+        if (_isObject(conn) && conn.internal === true) {
+            problems.push(_makeProblem(
+                'error', CODES.SUBSYSTEM_CONNECTOR_INTERNAL,
+                '锁扣 "' + ssName + '" 在' + where + '：关联连接点 "' + connector
+                + '" 是内部连接点（internal: true），按定义永久、不可解扣，与锁扣语义互斥；'
+                + '上游解码会拒绝整份零件定义',
+                _mkPath('subsystem', partId, vName, spKey, ssName, null, 'connector')
+            ));
+        }
+
+        var owner = ownerByConnector[connector];
+        if (owner) {
+            problems.push(_makeProblem(
+                'error', CODES.SUBSYSTEM_CONNECTOR_SHARED,
+                '锁扣 "' + ssName + '" 在' + where + '：与同子零件内的锁扣 "' + owner
+                + '" 共用连接点 "' + connector + '"，一个高级连接点最多挂一个锁扣；'
+                + '上游解码会拒绝整份零件定义。请改绑另一个连接点，或删掉其中一个锁扣',
+                _mkPath('subsystem', partId, vName, spKey, ssName, null, 'connector')
+            ));
+        } else {
+            ownerByConnector[connector] = ssName;
+        }
+    });
 }
 
 /**
@@ -713,6 +771,9 @@ function collectIssues(config) {
                     // 驱动的连接点必须是 Advanced（上游 validate 抛错，整份定义消失）
                     _collectConnectorKindIssue(partId, vName, spKey, ssName, ss, sp, connectorDefs, problems);
                 }
+
+                // 锁扣的独占约束：内部连接点、同一端点上的两个锁扣
+                _collectCouplerIssues(partId, vName, spKey, sp, problems);
 
                 // 连接点实例 definition 校验
                 var conns = _isObject(sp.connectors) ? sp.connectors : {};

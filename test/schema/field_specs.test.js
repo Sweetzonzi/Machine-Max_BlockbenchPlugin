@@ -17,8 +17,8 @@ describe('field_specs.generated.js', () => {
         expect(actual).toBe(expected);
     });
 
-    test('覆盖上游 23 种 subsystem 类型', () => {
-        expect(Object.keys(generated.SPECS.subsystem).length).toBe(23);
+    test('覆盖上游 24 种 subsystem 类型', () => {
+        expect(Object.keys(generated.SPECS.subsystem).length).toBe(24);
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:reactive_armor');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:track_controller');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:track_drive');
@@ -26,6 +26,7 @@ describe('field_specs.generated.js', () => {
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:ammo_rack');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:ammo_loader');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:joint_driver');
+        expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:coupler');
         expect(Object.keys(generated.SPECS.subsystem)).not.toContain('machine_max:regen_loader');
     });
 
@@ -62,6 +63,12 @@ describe('field_specs.generated.js', () => {
         const jointDriver = generated.SPECS.subsystem['machine_max:joint_driver'];
         expect(jointDriver.required).toEqual(['type', 'definition', 'connector']);
         expect(jointDriver.fields.connector.references).toBe('connector');
+
+        // 上游 01224841：锁扣同形，连接点同样按 connection 引用解析
+        const coupler = generated.SPECS.subsystem['machine_max:coupler'];
+        expect(coupler.required).toEqual(['type', 'definition', 'connector']);
+        expect(coupler.fields.connector.references).toBe('connector');
+        expect(coupler.schema).toBe('subsystem/dynamic/coupler_dynamic_attr.schema.json');
     });
 
     test('overwrite 结构与 nullable 按 schema / 上游 Optional', () => {
@@ -120,9 +127,9 @@ describe('field_specs.generated.js', () => {
             .toBe('rebuild_type_fields');
     });
 
-    test('provenance 记录 82 个 schema 与源 hash', () => {
+    test('provenance 记录 84 个 schema 与源 hash', () => {
         expect(generated.PROVENANCE.source_revision).toBe(UPSTREAM_REVISION);
-        expect(generated.PROVENANCE.source_files).toBe(82);
+        expect(generated.PROVENANCE.source_files).toBe(84);
         expect(generated.PROVENANCE.source_sha256).toMatch(/^[0-9a-f]{64}$/);
         expect(generated.PROVENANCE.source_root)
             .toBe('src/builtin/builtin/machine_max/docs/en_us/schemas');
