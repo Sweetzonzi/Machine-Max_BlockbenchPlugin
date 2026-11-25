@@ -118,7 +118,10 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //              定义解码失败——field_specs 因此多出这一整个类型；连接点侧新增内置型号
 //              fixed_rigid（Advanced，六轴锁止，连接点不进 field_specs），
 //              rotation_joint_driver 的注释随盖板弹簧重标定更新，属随包内容。
-const UPSTREAM_REVISION = '01224841';
+//   048be977+worktree — coupler 增加可选 state_outputs；launcher 静态 schema 增加
+//              fire_correction_max_angle / fire_correction_max_angular_velocity，并从
+//              weapon_controller 静态 schema 移除旧 fire_correction_angle_deg。
+const UPSTREAM_REVISION = '048be977+worktree';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;

@@ -400,6 +400,29 @@ describe('doc/refs 信号目标作用域 = 整个 Part', () => {
         expect(result.dangling).toEqual([]);
         expect(result.resolved.some((r) => r.target === 'subsystem.machine_max.aux_engine')).toBe(true);
     });
+
+    test('coupler.state_outputs 按信号表解析跨子零件目标', () => {
+        const config = helpers.createConfig();
+        withGunSubPart(config);
+        const sp = spOf(config);
+        sp.subsystems['subsystem.machine_max.coupler'] = {
+            type: 'machine_max:coupler',
+            definition: 'machine_max:door_latch',
+            connector: 'connector.machine_max.hatch',
+            state_outputs: {
+                door_latched: ['global', 'subsystem.machine_max.aux_engine'],
+            },
+        };
+
+        const result = refs.resolveConfigRefs(config, {
+            partId: 'hull',
+            variantName: 'default',
+            subPartKey: 'sub_part.machine_max.main',
+        });
+        expect(result.ok).toBe(true);
+        expect(result.dangling).toEqual([]);
+        expect(result.resolved.some((r) => r.target === 'subsystem.machine_max.aux_engine')).toBe(true);
+    });
 });
 
 function scAddSignal(node, channel, target) {

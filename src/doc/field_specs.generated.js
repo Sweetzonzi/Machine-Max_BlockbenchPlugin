@@ -3,7 +3,7 @@
 /**
  * 本文件由 scripts/gen-field-specs.js 自动生成，不要手工编辑。
  * 数据源：src/builtin/builtin/machine_max/docs/en_us/schemas
- * 上游快照：Machine-Max@01224841
+ * 上游快照：Machine-Max@048be977+worktree
  * 重新生成：node scripts/gen-field-specs.js
  * 漂移检查：node scripts/gen-field-specs.js --check
  */
@@ -12,9 +12,9 @@ const PROVENANCE = {
     "generator_version": 1,
     "source_locale": "en_us",
     "source_root": "src/builtin/builtin/machine_max/docs/en_us/schemas",
-    "source_revision": "01224841",
+    "source_revision": "048be977+worktree",
     "source_files": 84,
-    "source_sha256": "a1ce48e64e5f4707533a6a3d0a7695627ba58d4f3a89cf7bbd382edecb32dbfa",
+    "source_sha256": "6961f285ac4dd0f7fafd0ba890889a0af6efccccf6d4cdbb31c962f53240244b",
     "generated_from": "machine_max builtin JSON Schema"
 };
 
@@ -1374,6 +1374,15 @@ const SPECS = {
                     "type": "string",
                     "required": true,
                     "references": "connector"
+                },
+                "state_outputs": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
                 }
             },
             "required": [

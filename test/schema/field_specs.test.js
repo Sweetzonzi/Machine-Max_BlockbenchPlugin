@@ -64,10 +64,11 @@ describe('field_specs.generated.js', () => {
         expect(jointDriver.required).toEqual(['type', 'definition', 'connector']);
         expect(jointDriver.fields.connector.references).toBe('connector');
 
-        // 上游 01224841：锁扣同形，连接点同样按 connection 引用解析
+        // 上游锁扣：连接点与可选状态信号表都由 schema 驱动。
         const coupler = generated.SPECS.subsystem['machine_max:coupler'];
         expect(coupler.required).toEqual(['type', 'definition', 'connector']);
         expect(coupler.fields.connector.references).toBe('connector');
+        expect(coupler.fields.state_outputs.additionalProperties.items.type).toBe('string');
         expect(coupler.schema).toBe('subsystem/dynamic/coupler_dynamic_attr.schema.json');
     });
 

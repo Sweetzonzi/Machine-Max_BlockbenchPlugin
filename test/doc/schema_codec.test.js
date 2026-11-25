@@ -281,22 +281,33 @@ describe('schema ↔ Codec 差异登记', () => {
             .toBe('machine_max:santana.geo');
     });
 
-    test('上游 01224841：锁扣（coupler）可往返，且只需型号与高级连接点', () => {
+    test('上游锁扣（coupler）：扣合状态输出可往返', () => {
         const coupler = SubsystemDispatchCodec.decode({
             type: 'machine_max:coupler',
             definition: 'civilian:santana_latch',
             connector: 'connector.machine_max.left_front_door_lock',
+            state_outputs: { senna_left_door_latched: ['global', 'local'] },
         });
         expect(SubsystemDispatchCodec.encode(coupler)).toEqual({
             type: 'machine_max:coupler',
             definition: 'civilian:santana_latch',
             connector: 'connector.machine_max.left_front_door_lock',
+            state_outputs: { senna_left_door_latched: ['global', 'local'] },
         });
-        // 安装级没有吸附范围 / 分离冲量这类字段：它们属于型号定义的静态属性
+        // 吸附范围 / 分离冲量属于型号定义；扣合状态输出是可选安装级信号表。
         expect(ssTypes.getDynamicFields('machine_max:coupler').map((f) => f.field))
-            .toEqual(['definition', 'connector']);
+            .toEqual(['definition', 'connector', 'state_outputs']);
         expect(ssTypes.needsConnector('machine_max:coupler')).toBe(true);
         expect(ssTypes.getTypeMeta('machine_max:coupler').displayName).toBe('锁扣');
+
+        const withoutOutputs = SubsystemDispatchCodec.decode({
+            type: 'machine_max:coupler',
+            definition: 'civilian:santana_latch',
+            connector: 'connector.machine_max.left_front_door_lock',
+        });
+        expect(withoutOutputs.state_outputs).toEqual({});
+        expect(SubsystemDispatchCodec.encode(withoutOutputs)).not.toHaveProperty('state_outputs');
+
         // 缺必填的 connector：严格实例拒绝
         expect(() => SubsystemDispatchCodec.decode({
             type: 'machine_max:coupler',

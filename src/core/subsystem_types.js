@@ -140,10 +140,11 @@ var SUBSYSTEM_TYPES = [
         displayName: '锁扣',
         category: 'utility',
         // 主动端是一个高级连接点；被动端不配置，运行时按几何发现同载具内最近的兼容简单端。
-        // 吸附/锁止范围与分离冲量都在型号定义的静态属性里，安装级只有型号与连接点
+        // 吸附/锁止范围与分离冲量在型号定义的静态属性里；state_outputs 是可选的扣合状态信号。
         dynamicFields: [
             { field: 'definition', label: '型号定义',   editor: 'definition_selector', required: true, defaultValue: '' },
             { field: 'connector',  label: '关联连接点', editor: 'connector_selector',  required: true, defaultValue: '' },
+            { field: 'state_outputs', label: '扣合状态输出', editor: 'signal_targets', required: false, defaultValue: {} },
         ],
     },
     {

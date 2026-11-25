@@ -1,6 +1,6 @@
 'use strict';
 
-// 内置内容包同步回归：上游的 62 个子系统定义 / 29 个连接点 / 投射物顶层 schema。
+// 内置内容包同步回归：上游的 65 个子系统定义 / 29 个连接点 / 投射物顶层 schema。
 // 只检查 vendored 快照，不依赖构建注入的 __BUILTIN_*__ 常量。
 
 const { describe, test, expect } = require('bun:test');
@@ -27,16 +27,31 @@ function walk(dir) {
 }
 
 describe('builtin 内容包同步', () => {
-    test('62 个子系统定义，含 track_controller / track_drive / joint_driver / reactive_armor', () => {
+    test('65 个子系统定义，含 coupler / joint_driver 变体与履带类型', () => {
         const files = walk(SUB);
-        expect(files).toHaveLength(62);
+        expect(files).toHaveLength(65);
         expect(fs.existsSync(path.join(SUB, 'track_controller', 'track_controller_standard.json')))
             .toBe(true);
         expect(fs.existsSync(path.join(SUB, 'track_drive', 'track_drive_heavy.json')))
             .toBe(true);
         expect(fs.existsSync(path.join(SUB, 'joint_driver', 'rotation_joint_driver.json')))
             .toBe(true);
+        expect(fs.existsSync(path.join(SUB, 'joint_driver', 'rotation_joint_driver_heavy.json')))
+            .toBe(true);
+        expect(fs.existsSync(path.join(SUB, 'joint_driver', 'translation_joint_driver.json')))
+            .toBe(true);
+        expect(fs.existsSync(path.join(SUB, 'coupler', 'door_latch.json')))
+            .toBe(true);
         expect(fs.existsSync(path.join(SUB, 'reactive_armor', 'reactive_armor_brick.json')))
+            .toBe(true);
+    });
+
+    test('builtin 新增轨轮材质与空控制器集', () => {
+        const materials = fs.readdirSync(path.join(ROOT, 'materials'))
+            .filter((name) => name.endsWith('.json'));
+        expect(materials).toHaveLength(19);
+        expect(fs.existsSync(path.join(ROOT, 'materials', 'track_wheel.json'))).toBe(true);
+        expect(fs.existsSync(path.join(ROOT, 'controllers', 'part', 'empty', 'empty.animation_controllers.json')))
             .toBe(true);
     });
 
@@ -260,6 +275,21 @@ describe('builtin 内容包同步', () => {
         expect(defaultFitting.fmod.roll).toContain('tracks_muted');
     });
 
+    test('发射修正字段归属 launcher 型号，不再属于 weapon_controller', () => {
+        for (const locale of ['en_us', 'zh_cn']) {
+            const staticDir = path.join(ROOT, 'docs', locale, 'schemas', 'subsystem', 'static');
+            const launcher = readJsonc(path.join(staticDir, 'launcher_static_attr.schema.json'));
+            const weaponController = readJsonc(path.join(staticDir, 'weapon_controller_static_attr.schema.json'));
+
+            expect(launcher.properties.fire_correction_max_angle.default).toBe(0);
+            expect(launcher.properties.fire_correction_max_angular_velocity.default).toBe(30);
+            expect(weaponController.properties).not.toHaveProperty('fire_correction_angle_deg');
+        }
+
+        const basicLauncher = readJsonc(path.join(SUB, 'launcher', 'basic_launcher.json'));
+        expect(basicLauncher.fire_correction_max_angle).toBe(1);
+    });
+
     test('上游 4fcd56e6：变体控制器集 / 变速箱离合反馈 / 动画关节执行器 / 车轮自由滚动', () => {
         for (const locale of ['en_us', 'zh_cn']) {
             const schemas = path.join(ROOT, 'docs', locale, 'schemas');
@@ -294,13 +324,16 @@ describe('builtin 内容包同步', () => {
         expect(wheel.joint_attrs.xr).toEqual({ lower_limit: 1, upper_limit: -1 });
     });
 
-    test('上游 01224841：锁扣 schema 进快照，分离冲量四字段齐全', () => {
+    test('上游锁扣 schema 含状态输出与分离冲量字段', () => {
         for (const locale of ['en_us', 'zh_cn']) {
             const schemas = path.join(ROOT, 'docs', locale, 'schemas', 'subsystem');
 
             const dynamic = readJsonc(path.join(schemas, 'dynamic', 'coupler_dynamic_attr.schema.json'));
             expect(dynamic.required).toEqual(['type', 'definition', 'connector']);
-            expect(Object.keys(dynamic.properties)).toEqual(['type', 'definition', 'connector']);
+            expect(Object.keys(dynamic.properties)).toEqual(['type', 'definition', 'connector', 'state_outputs']);
+            expect(dynamic.properties.state_outputs.default).toEqual({});
+            expect(dynamic.properties.state_outputs.allOf[0].$ref)
+                .toBe('../base/signal_targets.json');
 
             const stat = readJsonc(path.join(schemas, 'static', 'coupler_static_attr.schema.json'));
             expect(stat.required).toEqual([

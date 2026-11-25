@@ -169,7 +169,7 @@ const JointDriverCodec = Codec.record({
 
 /**
  * CouplerCodec — 锁扣
- * 字段: definition, connector
+ * 字段: definition, connector, state_outputs
  *
  * connector 指向本子零件上的一个**高级**连接点作为主动端，被动端不配置
  * （运行时在同一载具内按几何发现最近的兼容简单端）。上游
@@ -182,6 +182,7 @@ const JointDriverCodec = Codec.record({
 const CouplerCodec = Codec.record({
     definition: Codec.STRING.field(),
     connector:  Codec.STRING.field(),
+    state_outputs: Codec.map(Codec.STRING, Codec.STRING.list()).default({}),
 });
 
 
