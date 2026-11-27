@@ -31,7 +31,7 @@ plugin.js                      # 插件入口（103行）
   │           ├── doc/                # 路径 / 投影 / 引用 / 值校验 / 读盘宽容解码（load.js）
   │           └── core/undo.js        # 每个操作内部 runConfigEdit
   ├── utils/notify.js            # 用户通知（Toast）
-  ├── services/                  # 文件系统 / 导出闸门 / 图标渲染 / 方块 UV（不进配置撤销；MCP 工具层可调用）
+  ├── services/                  # 文件系统 / 导出闸门 / 图标渲染 / 方块 UV / 程序化做旧贴图
   │     ├── issues.js            # collectAllIssues / dedupeIssues / toProblem / probeEncodable（问题清单单一真源）
   │     ├── export.js            # canExport（清单 + 编码试跑） + executeExport 聚合出口
   │     ├── export_pipeline.js   # executeExport（生成器 + 写盘）
@@ -44,6 +44,11 @@ plugin.js                      # 插件入口（103行）
   │     ├── icon_visibility.js   # 纯函数：start/end/auto_end → 可见 UUID 集
   │     ├── icon_fit.js          # 纯函数：AABB → 正交 zoom / target
   │     ├── icon_generator.js    # 离屏渲染 + PNG 写盘（不写 _uiState）
+  │     ├── aging_surface_sampler.js # Cube UV → 模型空间采样；共享 UV 覆盖报告与非 Cube 使用检查
+  │     ├── aging_texture_generator.js # 确定性涂层风化 / 掉漆 / 锈蚀及 16 阶段像素生成
+  │     ├── aging_texture_preview.js # 原生 TextureLayer 临时叠加与载具截图状态恢复
+  │     ├── aging_texture_project.js # Project 清单、普通纹理写入、手绘修改检测与撤销快照
+  │     ├── aging_texture_export.js # 当前贴图画布 → 完整 16 阶段 PNG 集的路径检查与批量写盘
   │     ├── cube_uv.js           # 清空方块六面 UV（碰撞几何不可见化，原生 uv_only 撤销）
   │     └── validate.js          # collectIssues（业务规则；P4 从 mode/ 下沉）
   ├── import/                    # 导入编排（docs/15）
@@ -74,6 +79,7 @@ plugin.js                      # 插件入口（103行）
   │           ├── ui/tag_dialog_helper.js
   │           └── ui/dialogs/    # 对话框子组件
   │                 ├── icon_generator_dialog.js # 生成图标：设置 → 预览 → 写入
+  │                 ├── aging_texture_dialog.js # 选涂装 / 三强度 / seed / 阶段预览 / 入贴图列表 / PNG 导出
   │                 ├── pack_setup_dialog.js    (805行)
   │                 ├── subsystem_dialog.js     (600行)
   │                 └── connector_dialog.js     (506行)

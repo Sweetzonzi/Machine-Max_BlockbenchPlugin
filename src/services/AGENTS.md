@@ -2,7 +2,7 @@
 
 ## 概览
 
-文件系统 / 导出闸门等「不参与撤销、不暴露给 MCP」的用例。依赖顺序固定：
+以文件系统 / 导出闸门等「不参与配置撤销、不暴露给 MCP」的用例为主；做旧纹理另将资源清单接入 Blockbench 原生纹理撤销。依赖顺序固定：
 `core → doc → ops → services → ui/mcp`。
 
 ```
@@ -19,6 +19,11 @@ src/services/
 ├── icon_fit.js        # 纯函数：AABB → 正交 zoom / target
 ├── icon_generator.js  # 离屏渲染 + PNG 写盘（128 / 256 / 512，默认 128）
 ├── cube_uv.js         # clearCubeUv / resolveCubes：清空方块六面 UV（碰撞几何不可见化）
+├── aging_surface_sampler.js # Cube UV → 模型空间表面数据、材质排除与共享 UV 统计
+├── aging_texture_generator.js # 纯确定性涂层风化 / 掉漆 / 锈蚀像素场与 16 阶段生成
+├── aging_texture_preview.js # 原生 TextureLayer 临时叠加与截图后的状态恢复
+├── aging_texture_project.js # Project 生成清单、Texture 写入、手绘保护与撤销 / 重做快照
+├── aging_texture_export.js # 当前 Texture.canvas → 完整 16 PNG 批量落盘
 └── validate.js        # collectIssues（唯一校验实现）
 ```
 
@@ -35,12 +40,18 @@ src/services/
 | 导入计划与冲突决议 | `import_plan.js` → `planImports(inputs, parts)` / `resolvePlan(plan, action)` | 纯函数：`new/existing/duplicate` 判定、`takenIds`、两遍 `finalId` 分配；不读盘、不写配置、不弹框。编排与 I/O 在 `drag_import.importParts`（docs/15） |
 | 内容包 fs | `pack.js` | 创建/打开/读 meta 的薄包装；`createPack(dirPath, meta, { namespace })` 的命名空间是导出目录名（省略时按 id 后缀推断，非法值在 mkdir 前拒绝）；`findPackInSiblings` / `resolveChainDependencies`（跳过内置 `machine_max:builtin`，返回 `unresolved`）/ `resolveDeclaredDependencies`（按 `meta.dependencies` 在父目录解析直接 + 一层间接依赖，返回 `declaredCount` 以区分"没声明"和"声明了但没找到"） |
 | 图标生成 | `icon_generator.js` | `generate(config, options)`：离屏渲染 + PNG 写盘（`outputSize` 128/256/512，默认 128）；元素级显隐按 `icon_visibility.buildVisibility` 的 `retained` 判定；`icon_paths` / `icon_visibility` / `icon_fit` 为纯函数；`part.icon` 由 UI 调 `ops.setPartIcons` |
+| 做旧表面采样 | `aging_surface_sampler.js` → `buildSurfaceMap(sources, excludedMaterials)` | Blockbench CubeFace UV 像素映射到模型空间位置 / 法线 / 几何边缘距离，并按位图像素覆盖量与 Cube 面尺寸估算局部像素密度；共享 UV 按 Cube/面遍历顺序后写覆盖先写并统计提示；拒绝被 Mesh 等非 Cube 几何共用的源纹理 |
+| 做旧像素生成 | `aging_texture_generator.js` → `generateAgingStages[Async](sources, surface, settings)` | 确定性多尺度 3D 噪声按代表像素密度换算波长，边缘宽度按局部密度换算；三项独立强度；同批替换涂装共享损伤位置；输出 16 个二值 alpha 的完整结果 |
+| 做旧模型预览 | `aging_texture_preview.js` → `withOverlayLayers(overlays, render)` | 临时使用 Blockbench `TextureLayer` 叠加阶段图；截图回调后恢复图层栈、画布像素和材质，不修改 CubeFace 或撤销栈 |
+| 做旧纹理项目集成 | `aging_texture_project.js` → `commitGeneratedTextures(results, options)` | 生成普通可编辑 `Texture` 并记录 Project Property；用像素哈希识别手绘修改；自定义 Blockbench undo save 随纹理撤销 / 重做恢复 |
+| 做旧 PNG 导出 | `aging_texture_export.js` → `planExport(root, sources)` / `writePlan(plan)` | 从纹理列表当前画布编码 PNG，检查完整阶段集、尺寸、资源路径与二值 alpha；写盘前暂存并在失败时回滚 |
 | 业务校验 | `validate.js` → `collectIssues(config)` | P4 从 `mode/validation.js` 迁入，只覆盖业务规则；面板 / 原生校验 / 闸门统一取 `issues.js` 的 `collectAllIssues` |
 | 方块 UV | `cube_uv.js` → `resolveCubes(ids)` / `clearCubeUv(cubes)` | 清空六面 `texture=null` + `uv=[0,0,0,0]` 并调 `preview_controller.updateFaces(cube)`；走原生 `uv_only` 撤销，标签 `清空方块 UV`。MCP 工具 `clear_cube_uv` 是它的唯一调用方 |
 
 ## 约定
 
 - `services/` 可以 `require('fs')` / `require('path')`、可以 async，但**不进配置撤销栈**；工具层可以直接调用（`validate` / `export` / `cube_uv`），协议适配与信封留在 `src/mcp/`。
+- 做旧纹理属于 Blockbench 资源编辑而非 Machine-Max 配置编辑：不走 `ops`，但 `aging_texture_project` 将 Project 清单纳入同一次原生纹理撤销 / 重做，避免清单与 Texture 列表分叉。
 - 导出闸门只做只读校验，不修改 `config`；提示文案由调用方（`export_dialog`）决定。
 - P4 已完成：`executeExport`、`drag_import` IO、pack fs 与 `collectIssues` 均已迁入本层；不再保留 `services → mode`。
 - `collectIssues` 落 `validate.js` 而不是 `core/validation.js`：它依赖 `doc/refs.js`，放 core 会反转 `core → doc` 分层（docs/13 D30）。

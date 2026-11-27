@@ -673,6 +673,29 @@ function renderSpec(preview, spec, cameraInfo) {
     return renderToDataUrl(preview, outputSize);
 }
 
+function renderProjectScreenshot(options) {
+    options = options || {};
+    var state = snapshotScene();
+    try {
+        var preview = ensurePreview();
+        applyFixedScene();
+        var measured = measureAabb();
+        if (!measured.aabb) throw new Error('当前项目没有可见几何');
+        var direction = Array.isArray(options.direction)
+            ? iconFit.normalizeDirection(options.direction)
+            : defaultDirection('assembly');
+        return renderSpec(preview, { kind: 'assembly', aabb: measured.aabb }, {
+            current: false,
+            direction: direction,
+            fill: isFinite(Number(options.fill)) ? Number(options.fill) : DEFAULT_FILL,
+            framing: 'fit',
+            outputSize: options.outputSize || RENDER_SIZE,
+        });
+    } finally {
+        restoreScene(state);
+    }
+}
+
 function dataUrlToBuffer(dataUrl) {
     var comma = dataUrl.indexOf(',');
     if (comma < 0) throw new Error('PNG data URL 格式错误');
@@ -1093,6 +1116,7 @@ function emptySummary() {
 
 module.exports = {
     generate: generate,
+    renderProjectScreenshot: renderProjectScreenshot,
     dispose: dispose,
     PREVIEW_ID: PREVIEW_ID,
     _internals: {

@@ -104,7 +104,7 @@ docs/11 落地了「改配置必须走业务函数、撤销边界在业务函数
 | `src/core/` | 12 | 4,430 |
 | `src/codec/` | 10 JS（11 含 AGENTS.md） | 1,282 |
 | `src/ops/` | 10（含 `shared.js` / `AGENTS.md`） | — |
-| `src/services/` | 11（export / export_pipeline / safe_part_ids / import / import_plan / pack / icon_paths / icon_visibility / icon_fit / icon_generator / validate） | — |
+| `src/services/` | 16（原 11 个服务 + aging_surface_sampler / aging_texture_generator / aging_texture_preview / aging_texture_project / aging_texture_export） | — |
 | `src/mcp/` | 4（index / tools / params / result） | — |
 | `src/managers/` · `src/generators/` · `src/import/` | 5 · 6 · 3 | 330 · 440 · 859 |
 
@@ -1086,6 +1086,11 @@ src/services/
 ├── icon_visibility.js # 纯函数：start_bone / end / auto_end → 可见 Group UUID 集
 ├── icon_fit.js        # 纯函数：AABB + right/up → 正交 zoom / target
 ├── icon_generator.js  # 离屏 Preview 渲染 + 128 PNG 写盘（不进撤销）
+├── aging_surface_sampler.js # Cube UV → 模型空间位置 / 法线 / 边缘距离；共享 UV 后写覆盖先写，拒绝非 Cube 共用
+├── aging_texture_generator.js # 确定性风化 / 掉漆 / 锈蚀字段与完整 16 阶段 RGBA 生成
+├── aging_texture_preview.js # 原生 TextureLayer 临时叠加与模型截图状态恢复
+├── aging_texture_project.js # 普通 Texture 写入、Project 生成清单、手绘哈希保护、撤销快照
+├── aging_texture_export.js # 当前画布 PNG 编码、路径/alpha 检查、批量暂存与回滚
 └── validate.js        # collectIssues（P4 从 mode/validation.js 迁入）
 ```
 
@@ -1095,7 +1100,7 @@ src/services/
 
 **P4 的落点修正（用户 2026-10-21 确认）**：v3.2 原计划把 `collectIssues` 下沉到 `core/validation.js`，但它依赖 `doc/refs.js`，会让 `core` 反向依赖 `doc`，违背上面的顺序。P4 改为放在 `services/validate.js`：`services → doc/core` 是允许的方向，`mode/validation_check.js` 只做「Problems → 原生清单」的适配；不再保留 `mode/validation.js`。`doc/ports.validation` 与 `services/export.js` 都直接 require 本文件。
 
-`services/` 可以 `require('fs')`、可以 async、**不参与撤销、不暴露给 MCP**。
+`services/` 可以 `require('fs')`、可以 async，默认不参与配置撤销且不暴露给 MCP。做旧纹理是 Blockbench 资源编辑例外：纹理像素走原生 `textures` 撤销方面，`aging_texture_project` 通过自定义 undo save 同步保存 / 恢复生成清单，保证撤销与重做后清单和纹理列表一致。
 
 **导出命名空间的落点（D32 配套）**：`executeExport` 不再用 `config.namespace || 'machine_max'` 裸取，而是 `content_pack.pickExportNamespace(config.contentPackPath, config.namespace)` —— 合法配置优先，否则按包内已有目录选主命名空间（`pickPrimaryNamespace`），最后回落 `machine_max`。`stats.namespace` / `stats.namespaceDir` 回给对话框，导出成功的 toast 会写「命名空间: k17（…/my_pack/k17）」，避免"以为在 k17 其实写进了 machine_max"。创建侧对应 `createContentPack(dirPath, meta, { namespace })`：命名空间在 `mkdir` **之前**校验（非法名字不留半个包），省略时按 `defaultExportNamespace(meta.id)` 取 id 后缀、其次前缀；`listNamespaces` 同时过滤掉不合法的一级目录名（大写 / 空格 / 点），它们不可能被 `{ns}:path` 引用。`set_node(['namespace'], …)`（含 MCP）走 `ops.shared.validateWrite` 的根字段校验，只接受 `^[a-z0-9_-]+$`。
 

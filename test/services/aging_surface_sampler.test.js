@@ -1,0 +1,226 @@
+'use strict';
+
+const { afterEach, describe, expect, test } = require('bun:test');
+const sampler = require('../../src/services/aging_surface_sampler.js');
+
+class Vector3 {
+    constructor(x, y, z) {
+        this.x = x || 0;
+        this.y = y || 0;
+        this.z = z || 0;
+    }
+    fromArray(values) {
+        this.x = values[0];
+        this.y = values[1];
+        this.z = values[2];
+        return this;
+    }
+    sub(vector) {
+        this.x -= vector.x;
+        this.y -= vector.y;
+        this.z -= vector.z;
+        return this;
+    }
+    applyMatrix4(matrix) {
+        matrix.transform(this);
+        return this;
+    }
+    applyNormalMatrix() { return this; }
+    normalize() { return this; }
+}
+
+afterEach(() => {
+    delete global.Project;
+    delete global.Cube;
+    delete global.Outliner;
+    delete global.Format;
+    delete global.THREE;
+});
+
+describe('services/aging_surface_sampler', () => {
+    test('UVToLocal 返回相对 Cube 原点的网格坐标，只经世界矩阵变换一次', () => {
+        global.THREE = {
+            Vector3,
+            Matrix3: class { getNormalMatrix() { return {}; } },
+        };
+        const texture = {
+            uuid: 'source-texture',
+            getUVWidth: () => 16,
+            getUVHeight: () => 16,
+        };
+        const origin = [8, 8, 8];
+        let worldMatrixUpdates = 0;
+        const face = {
+            enabled: true,
+            direction: 'north',
+            uv: [0, 0, 16, 16],
+            material_name: '',
+            getTexture: () => texture,
+            UVToLocal: ([u, v]) => new Vector3(u * 16 - origin[0], v * 16 - origin[1], -origin[2]),
+        };
+        const cube = {
+            type: 'cube',
+            name: 'body',
+            origin,
+            faces: { north: face },
+            mesh: {
+                matrixWorld: {
+                    transform(point) {
+                        point.x += origin[0];
+                        point.y += origin[1];
+                        point.z += origin[2];
+                    },
+                },
+                updateWorldMatrix() { worldMatrixUpdates++; },
+            },
+        };
+        global.Project = { textures: [texture], texture_width: 16, texture_height: 16 };
+        global.Cube = { all: [cube] };
+        global.Outliner = { elements: [cube] };
+
+        const surface = sampler.buildSurfaceMap([{ uuid: texture.uuid, width: 16, height: 16 }]);
+
+        expect(surface.mappedTexels).toBe(256);
+        expect(surface.bounds.min).toEqual([0.5, 0.5, 0]);
+        expect(surface.bounds.max).toEqual([15.5, 15.5, 0]);
+        expect(surface.medianPixelDensity).toBe(1);
+        expect(surface.pixelDensity[0]).toBe(1);
+        expect(surface.textureResolutionScale).toBe(16);
+        const firstPixel = 0;
+        expect(Array.from(surface.positions.slice(firstPixel * 3, firstPixel * 3 + 3))).toEqual([0.5, 0.5, 0]);
+        expect(Array.from(surface.normals.slice(firstPixel * 3, firstPixel * 3 + 3))).toEqual([0, 0, -1]);
+        expect(worldMatrixUpdates).toBe(1);
+    });
+
+    test('按位图 texel 数与 Cube 面尺寸计算真实像素密度', () => {
+        global.THREE = {
+            Vector3,
+            Matrix3: class { getNormalMatrix() { return {}; } },
+        };
+        const texture = {
+            uuid: 'double-density',
+            getUVWidth: () => 16,
+            getUVHeight: () => 16,
+        };
+        const face = {
+            enabled: true,
+            direction: 'north',
+            uv: [0, 0, 16, 16],
+            material_name: '',
+            getTexture: () => texture,
+            UVToLocal: ([u, v]) => new Vector3(u * 16, v * 16, 0),
+        };
+        const cube = {
+            type: 'cube',
+            name: 'double-density face',
+            origin: [0, 0, 0],
+            faces: { north: face },
+            mesh: { matrixWorld: { transform() {} }, updateWorldMatrix() {} },
+        };
+        global.Project = { textures: [texture], texture_width: 16, texture_height: 16 };
+        global.Cube = { all: [cube] };
+        global.Outliner = { elements: [cube] };
+
+        const surface = sampler.buildSurfaceMap([{ uuid: texture.uuid, width: 32, height: 32 }]);
+
+        expect(surface.mappedTexels).toBe(1024);
+        expect(surface.medianPixelDensity).toBe(2);
+        expect(surface.pixelDensity[0]).toBe(2);
+        expect(surface.textureResolutionScale).toBe(32);
+    });
+
+    test('共享 UV 可生成，后采样 Cube 覆盖该像素的模型空间数据并报告重叠', () => {
+        global.THREE = {
+            Vector3,
+            Matrix3: class { getNormalMatrix() { return {}; } },
+        };
+        const texture = {
+            uuid: 'shared-source',
+            getUVWidth: () => 16,
+            getUVHeight: () => 16,
+        };
+        const createCube = (name, offsetX) => {
+            const face = {
+                enabled: true,
+                direction: 'north',
+                uv: [0, 0, 16, 16],
+                material_name: '',
+                getTexture: () => texture,
+                UVToLocal: ([u, v]) => new Vector3(u * 16, v * 16, 0),
+            };
+            return {
+                type: 'cube',
+                name,
+                origin: [0, 0, 0],
+                faces: { north: face },
+                mesh: {
+                    matrixWorld: {
+                        transform(point) { point.x += offsetX; },
+                    },
+                    updateWorldMatrix() {},
+                },
+            };
+        };
+        const first = createCube('first tire', 0);
+        const last = createCube('mirrored tire', 32);
+        global.Project = { textures: [texture], texture_width: 16, texture_height: 16 };
+        global.Cube = { all: [first, last] };
+        global.Outliner = { elements: [first, last] };
+
+        const surface = sampler.buildSurfaceMap([{ uuid: texture.uuid, width: 16, height: 16 }]);
+
+        expect(surface.mappedTexels).toBe(256);
+        expect(surface.overlapTexels).toBe(256);
+        expect(surface.positions[0]).toBe(32.5);
+        expect(surface.bounds.min[0]).toBe(0.5);
+        expect(surface.bounds.max[0]).toBe(47.5);
+    });
+
+    test('被排除材质参与 UV 共用警告但不覆盖采样数据', () => {
+        global.THREE = {
+            Vector3,
+            Matrix3: class { getNormalMatrix() { return {}; } },
+        };
+        const texture = {
+            uuid: 'shared-source',
+            getUVWidth: () => 16,
+            getUVHeight: () => 16,
+        };
+        const createCube = (name, offsetX, materialName) => {
+            const face = {
+                enabled: true,
+                direction: 'north',
+                uv: [0, 0, 16, 16],
+                material_name: materialName,
+                getTexture: () => texture,
+                UVToLocal: ([u, v]) => new Vector3(u * 16, v * 16, 0),
+            };
+            return {
+                type: 'cube',
+                name,
+                origin: [0, 0, 0],
+                faces: { north: face },
+                mesh: {
+                    matrixWorld: {
+                        transform(point) { point.x += offsetX; },
+                    },
+                    updateWorldMatrix() {},
+                },
+            };
+        };
+        const painted = createCube('painted', 0, 'paint');
+        const rubber = createCube('rubber', 32, 'rubber');
+        global.Project = { textures: [texture], texture_width: 16, texture_height: 16 };
+        global.Cube = { all: [painted, rubber] };
+        global.Outliner = { elements: [painted, rubber] };
+
+        const surface = sampler.buildSurfaceMap(
+            [{ uuid: texture.uuid, width: 16, height: 16 }],
+            ['rubber'],
+        );
+
+        expect(surface.faceCount).toBe(1);
+        expect(surface.overlapTexels).toBe(256);
+        expect(surface.positions[0]).toBe(0.5);
+    });
+});

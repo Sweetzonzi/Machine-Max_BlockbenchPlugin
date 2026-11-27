@@ -29189,6 +29189,26 @@
         }
         return renderToDataUrl(preview, outputSize);
       }
+      function renderProjectScreenshot(options) {
+        options = options || {};
+        var state = snapshotScene();
+        try {
+          var preview = ensurePreview();
+          applyFixedScene();
+          var measured = measureAabb();
+          if (!measured.aabb) throw new Error("\u5F53\u524D\u9879\u76EE\u6CA1\u6709\u53EF\u89C1\u51E0\u4F55");
+          var direction = Array.isArray(options.direction) ? iconFit.normalizeDirection(options.direction) : defaultDirection("assembly");
+          return renderSpec(preview, { kind: "assembly", aabb: measured.aabb }, {
+            current: false,
+            direction,
+            fill: isFinite(Number(options.fill)) ? Number(options.fill) : DEFAULT_FILL,
+            framing: "fit",
+            outputSize: options.outputSize || RENDER_SIZE
+          });
+        } finally {
+          restoreScene(state);
+        }
+      }
       function dataUrlToBuffer(dataUrl) {
         var comma = dataUrl.indexOf(",");
         if (comma < 0) throw new Error("PNG data URL \u683C\u5F0F\u9519\u8BEF");
@@ -29573,6 +29593,7 @@
       }
       module.exports = {
         generate,
+        renderProjectScreenshot,
         dispose,
         PREVIEW_ID,
         _internals: {
@@ -29967,6 +29988,1687 @@
       }
       module.exports = {
         showIconGeneratorDialog
+      };
+    }
+  });
+
+  // src/services/aging_surface_sampler.js
+  var require_aging_surface_sampler = __commonJS({
+    "src/services/aging_surface_sampler.js"(exports, module) {
+      "use strict";
+      init_define_BUILTIN_CONNECTORS();
+      init_define_BUILTIN_CONTROL_GROUPS();
+      init_define_BUILTIN_LANG();
+      init_define_BUILTIN_MATERIALS();
+      init_define_BUILTIN_PACK_META();
+      init_define_BUILTIN_SUBSYSTEMS();
+      init_define_SCHEMAS();
+      var DIRECTIONS = {
+        north: [0, 0, -1],
+        south: [0, 0, 1],
+        east: [1, 0, 0],
+        west: [-1, 0, 0],
+        up: [0, 1, 0],
+        down: [0, -1, 0]
+      };
+      function textureOf(face) {
+        try {
+          return face && typeof face.getTexture === "function" ? face.getTexture() : null;
+        } catch (e) {
+          return null;
+        }
+      }
+      function textureUuid(texture) {
+        return texture && typeof texture.uuid === "string" ? texture.uuid : "";
+      }
+      function inspectProjectTextures() {
+        var textures = Project && Project !== 0 && Array.isArray(Project.textures) ? Project.textures : [];
+        var cubeList = typeof Cube !== "undefined" && Array.isArray(Cube.all) ? Cube.all : [];
+        var counts = {};
+        var materials = {};
+        textures.forEach(function(texture) {
+          if (texture && texture.uuid) counts[texture.uuid] = 0;
+        });
+        cubeList.forEach(function(cube) {
+          Object.keys(cube.faces || {}).forEach(function(key) {
+            var face = cube.faces[key];
+            var texture = textureOf(face);
+            var uuid = textureUuid(texture);
+            if (uuid && Object.prototype.hasOwnProperty.call(counts, uuid)) counts[uuid]++;
+            var material = String(face && face.material_name || "").trim();
+            if (uuid && material) {
+              if (!materials[uuid]) materials[uuid] = {};
+              materials[uuid][material] = true;
+            }
+          });
+        });
+        return {
+          faceCounts: counts,
+          materialNames: Object.keys(materials).reduce(function(all, uuid) {
+            Object.keys(materials[uuid]).forEach(function(name) {
+              all[name] = true;
+            });
+            return all;
+          }, {})
+        };
+      }
+      function vectorDistance(a, b) {
+        var x = a[0] - b[0];
+        var y = a[1] - b[1];
+        var z = a[2] - b[2];
+        return Math.sqrt(x * x + y * y + z * z);
+      }
+      function median(values) {
+        if (!values.length) return 1;
+        values.sort(function(a, b) {
+          return a - b;
+        });
+        var middle = Math.floor(values.length / 2);
+        return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+      }
+      function localPointToWorld(cube, local) {
+        if (!cube.mesh || !cube.mesh.matrixWorld || typeof local.applyMatrix4 !== "function") {
+          throw new Error("\u65B9\u5757\u300C" + (cube.name || "?") + "\u300D\u5C1A\u672A\u5EFA\u7ACB Blockbench \u51E0\u4F55");
+        }
+        local.applyMatrix4(cube.mesh.matrixWorld);
+        return [local.x, local.y, local.z];
+      }
+      function worldNormal(cube, direction) {
+        if (typeof THREE === "undefined" || !cube.mesh || !cube.mesh.matrixWorld) {
+          throw new Error("Blockbench \u7684 3D \u53D8\u6362\u63A5\u53E3\u4E0D\u53EF\u7528");
+        }
+        var vector = new THREE.Vector3().fromArray(DIRECTIONS[direction] || [0, 1, 0]);
+        var normalMatrix = new THREE.Matrix3().getNormalMatrix(cube.mesh.matrixWorld);
+        vector.applyNormalMatrix(normalMatrix).normalize();
+        return [vector.x, vector.y, vector.z];
+      }
+      function uvResolution(texture, axis) {
+        var method = axis === "x" ? "getUVWidth" : "getUVHeight";
+        var fallback = axis === "x" ? Project.texture_width : Project.texture_height;
+        var value = texture && typeof texture[method] === "function" ? Number(texture[method]()) : Number(fallback);
+        return isFinite(value) && value > 0 ? value : 16;
+      }
+      function collectUnsupportedSelectedFaces(sourceIds) {
+        var unsupported = [];
+        var elements = typeof Outliner !== "undefined" && Array.isArray(Outliner.elements) ? Outliner.elements : [];
+        elements.forEach(function(element) {
+          if (!element || element.type === "cube" || !element.faces || typeof element.faces !== "object") return;
+          Object.keys(element.faces).forEach(function(key) {
+            var face = element.faces[key];
+            var texture = textureOf(face);
+            if (sourceIds[textureUuid(texture)]) {
+              unsupported.push((element.name || element.type || "\u672A\u77E5\u51E0\u4F55") + " / " + key);
+            }
+          });
+        });
+        return unsupported;
+      }
+      function buildSurfaceMap(sourceTextures, excludedMaterials) {
+        var sources = Array.isArray(sourceTextures) ? sourceTextures.filter(Boolean) : [];
+        if (!sources.length) throw new Error("\u8BF7\u81F3\u5C11\u9009\u62E9\u4E00\u5F20\u6E90\u6D82\u88C5");
+        var width = Number(sources[0].width || sources[0].canvas && sources[0].canvas.width);
+        var height = Number(sources[0].height || sources[0].canvas && sources[0].canvas.height);
+        if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+          throw new Error("\u6E90\u6D82\u88C5\u5C3A\u5BF8\u65E0\u6548");
+        }
+        if (width * height > 4194304) throw new Error("\u5355\u5F20\u6E90\u6D82\u88C5\u8D85\u8FC7 2048\xD72048 \u50CF\u7D20\u7684\u9996\u7248\u5904\u7406\u4E0A\u9650");
+        sources.forEach(function(texture) {
+          var textureWidth = Number(texture.width || texture.canvas && texture.canvas.width);
+          var textureHeight = Number(texture.height || texture.canvas && texture.canvas.height);
+          if (textureWidth !== width || textureHeight !== height) {
+            throw new Error("\u6240\u9009\u6E90\u6D82\u88C5\u5C3A\u5BF8\u5FC5\u987B\u4E00\u81F4");
+          }
+        });
+        var blockSize = typeof Format !== "undefined" && Number(Format.block_size) > 0 ? Number(Format.block_size) : 16;
+        var textureResolutionScale = median(sources.map(function(texture) {
+          var textureWidth = Number(texture.width || texture.canvas && texture.canvas.width || width);
+          var textureHeight = Number(texture.height || texture.canvas && texture.canvas.height || height);
+          var scaleX = textureWidth / uvResolution(texture, "x") * blockSize;
+          var scaleY = textureHeight / uvResolution(texture, "y") * blockSize;
+          return Math.sqrt(scaleX * scaleY);
+        }).filter(function(value) {
+          return isFinite(value) && value > 0;
+        }));
+        var sourceIds = {};
+        sources.forEach(function(texture) {
+          sourceIds[texture.uuid] = true;
+        });
+        var unsupported = collectUnsupportedSelectedFaces(sourceIds);
+        if (unsupported.length) {
+          throw new Error("\u6240\u9009\u8D34\u56FE\u4E5F\u7528\u4E8E\u975E Cube \u51E0\u4F55\uFF0C\u9996\u7248\u65E0\u6CD5\u53EF\u9760\u91C7\u6837\uFF1A" + unsupported.slice(0, 5).join("\u3001"));
+        }
+        var excluded = {};
+        (excludedMaterials || []).forEach(function(name) {
+          excluded[String(name)] = true;
+        });
+        var cubeList = typeof Cube !== "undefined" && Array.isArray(Cube.all) ? Cube.all : [];
+        var faceRecords = [];
+        var eligibleFaceCount = 0;
+        var mappedSourceIds = {};
+        cubeList.forEach(function(cube) {
+          Object.keys(cube.faces || {}).forEach(function(key) {
+            var face = cube.faces[key];
+            if (!face || face.enabled === false) return;
+            var faceTexture = textureOf(face);
+            var faceTextureId = textureUuid(faceTexture);
+            if (!sourceIds[faceTextureId]) return;
+            if (typeof face.UVToLocal !== "function" || !Array.isArray(face.uv) || face.uv.length < 4) {
+              throw new Error("Cube \u9762\u7F3A\u5C11 UV \u5230\u6A21\u578B\u5750\u6807\u7684\u6620\u5C04\u63A5\u53E3: " + (cube.name || "?") + " / " + key);
+            }
+            var isExcluded = !!excluded[String(face.material_name || "").trim()];
+            if (!isExcluded) {
+              mappedSourceIds[faceTextureId] = true;
+              eligibleFaceCount++;
+            }
+            faceRecords.push({ cube, face, texture: faceTexture, key, excluded: isExcluded });
+          });
+        });
+        if (!eligibleFaceCount) {
+          throw new Error("\u6CA1\u6709\u627E\u5230\u7ED1\u5B9A\u5230\u6240\u9009\u6E90\u6D82\u88C5\u7684 Cube \u9762\u3002\u81F3\u5C11\u9009\u62E9\u4E00\u5F20\u5F53\u524D\u7528\u4E8E\u6A21\u578B\u9762\u7684\u8D34\u56FE\uFF1B\u5176\u4F59\u66FF\u6362\u6D82\u88C5\u53EF\u4EE5\u5C1A\u672A\u7ED1\u5B9A\u3002");
+        }
+        var count = width * height;
+        var mask = new Uint8Array(count);
+        var seenFaceMasks = /* @__PURE__ */ Object.create(null);
+        var positions = new Float32Array(count * 3);
+        var normals = new Float32Array(count * 3);
+        var edgeDistance = new Float32Array(count);
+        var pixelDensity = new Float32Array(count);
+        var min = [Infinity, Infinity, Infinity];
+        var max = [-Infinity, -Infinity, -Infinity];
+        var mappedTexels = 0;
+        var duplicateTexels = 0;
+        var overlapTexels = 0;
+        faceRecords.forEach(function(record) {
+          var cube = record.cube;
+          var face = record.face;
+          var texture = record.texture;
+          var textureId = textureUuid(texture);
+          if (!seenFaceMasks[textureId]) seenFaceMasks[textureId] = new Uint8Array(count);
+          var seenFaceMask = seenFaceMasks[textureId];
+          var uvWidth = uvResolution(texture, "x");
+          var uvHeight = uvResolution(texture, "y");
+          var uv = face.uv.map(Number);
+          var du = uv[2] - uv[0];
+          var dv = uv[3] - uv[1];
+          if (!isFinite(du) || !isFinite(dv) || Math.abs(du) < 1e-8 || Math.abs(dv) < 1e-8) return;
+          var xScale = width / uvWidth;
+          var yScale = height / uvHeight;
+          var xStart = Math.max(0, Math.floor(Math.min(uv[0], uv[2]) * xScale));
+          var xEnd = Math.min(width, Math.ceil(Math.max(uv[0], uv[2]) * xScale));
+          var yStart = Math.max(0, Math.floor(Math.min(uv[1], uv[3]) * yScale));
+          var yEnd = Math.min(height, Math.ceil(Math.max(uv[1], uv[3]) * yScale));
+          if (xStart >= xEnd || yStart >= yEnd) return;
+          var normal = null;
+          var faceWidth = 0;
+          var faceHeight = 0;
+          var facePixelDensity = 0;
+          if (!record.excluded) {
+            if (cube.mesh && typeof cube.mesh.updateWorldMatrix === "function") cube.mesh.updateWorldMatrix(true, false);
+            else if (cube.mesh && typeof cube.mesh.updateMatrixWorld === "function") cube.mesh.updateMatrixWorld(true);
+            normal = worldNormal(cube, face.direction);
+            var corner00 = localPointToWorld(cube, face.UVToLocal([0, 0]));
+            var corner10 = localPointToWorld(cube, face.UVToLocal([1, 0]));
+            var corner01 = localPointToWorld(cube, face.UVToLocal([0, 1]));
+            faceWidth = vectorDistance(corner00, corner10);
+            faceHeight = vectorDistance(corner00, corner01);
+            var densityU = Math.abs(du) * xScale / faceWidth;
+            var densityV = Math.abs(dv) * yScale / faceHeight;
+            if (isFinite(densityU) && densityU > 0 && isFinite(densityV) && densityV > 0) {
+              facePixelDensity = Math.sqrt(densityU * densityV);
+            }
+          }
+          for (var y = yStart; y < yEnd; y++) {
+            var uvY = (y + 0.5) / yScale;
+            var v = (uvY - uv[1]) / dv;
+            if (v < 0 || v > 1) continue;
+            for (var x = xStart; x < xEnd; x++) {
+              var uvX = (x + 0.5) / xScale;
+              var u = (uvX - uv[0]) / du;
+              if (u < 0 || u > 1) continue;
+              var index = y * width + x;
+              if (seenFaceMask[index] === 1) {
+                overlapTexels++;
+                seenFaceMask[index] = 2;
+              } else if (!seenFaceMask[index]) {
+                seenFaceMask[index] = 1;
+              }
+              if (record.excluded) continue;
+              var point = localPointToWorld(cube, face.UVToLocal([u, v]));
+              if (mask[index]) {
+                var previousOffset = index * 3;
+                var previousPoint = [positions[previousOffset], positions[previousOffset + 1], positions[previousOffset + 2]];
+                var previousNormal = [normals[previousOffset], normals[previousOffset + 1], normals[previousOffset + 2]];
+                var normalDot = previousNormal[0] * normal[0] + previousNormal[1] * normal[1] + previousNormal[2] * normal[2];
+                if (vectorDistance(previousPoint, point) <= 0.05 && normalDot >= 0.98) duplicateTexels++;
+              } else {
+                mappedTexels++;
+              }
+              mask[index] = 1;
+              var offset = index * 3;
+              positions[offset] = point[0];
+              positions[offset + 1] = point[1];
+              positions[offset + 2] = point[2];
+              normals[offset] = normal[0];
+              normals[offset + 1] = normal[1];
+              normals[offset + 2] = normal[2];
+              edgeDistance[index] = Math.min(u * faceWidth, (1 - u) * faceWidth, v * faceHeight, (1 - v) * faceHeight);
+              pixelDensity[index] = facePixelDensity;
+              for (var axis = 0; axis < 3; axis++) {
+                min[axis] = Math.min(min[axis], point[axis]);
+                max[axis] = Math.max(max[axis], point[axis]);
+              }
+            }
+          }
+        });
+        if (!mappedTexels) throw new Error("\u6240\u9009\u9762\u6CA1\u6709\u843D\u5728\u6E90\u6D82\u88C5\u753B\u5E03\u8303\u56F4\u5185\u7684 UV \u50CF\u7D20");
+        if (!isFinite(min[0])) throw new Error("\u65E0\u6CD5\u8BA1\u7B97\u6A21\u578B\u8868\u9762\u8303\u56F4");
+        var densitySamples = [];
+        for (var densityIndex = 0; densityIndex < count; densityIndex++) {
+          if (mask[densityIndex] && pixelDensity[densityIndex] > 0) densitySamples.push(pixelDensity[densityIndex]);
+        }
+        return {
+          width,
+          height,
+          mask,
+          positions,
+          normals,
+          edgeDistance,
+          pixelDensity,
+          medianPixelDensity: median(densitySamples),
+          textureResolutionScale,
+          blockSize,
+          bounds: { min, max },
+          mappedTexels,
+          duplicateTexels,
+          overlapTexels,
+          faceCount: eligibleFaceCount,
+          referenceTextureIds: Object.keys(mappedSourceIds)
+        };
+      }
+      module.exports = {
+        inspectProjectTextures,
+        buildSurfaceMap,
+        _internals: {
+          textureOf,
+          textureUuid,
+          vectorDistance,
+          uvResolution
+        }
+      };
+    }
+  });
+
+  // src/services/aging_texture_generator.js
+  var require_aging_texture_generator = __commonJS({
+    "src/services/aging_texture_generator.js"(exports, module) {
+      "use strict";
+      init_define_BUILTIN_CONNECTORS();
+      init_define_BUILTIN_CONTROL_GROUPS();
+      init_define_BUILTIN_LANG();
+      init_define_BUILTIN_MATERIALS();
+      init_define_BUILTIN_PACK_META();
+      init_define_BUILTIN_SUBSYSTEMS();
+      init_define_SCHEMAS();
+      var STAGE_COUNT = 16;
+      function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+      }
+      function smoothstep(edge0, edge1, value) {
+        var t = clamp((value - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+      function hashSeed(seed) {
+        var text = String(seed == null ? "0" : seed);
+        var hash = 2166136261;
+        for (var i = 0; i < text.length; i++) {
+          hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+        }
+        return hash >>> 0;
+      }
+      function latticeValue(seed, x, y, z, salt) {
+        var value = seed ^ Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 2147483647) ^ Math.imul(salt | 0, 1274126177);
+        value = Math.imul(value ^ value >>> 13, 1274126177);
+        value = Math.imul(value ^ value >>> 16, 2246822519);
+        return (value >>> 0) / 4294967295;
+      }
+      function valueNoise3(x, y, z, seed, salt) {
+        var x0 = Math.floor(x);
+        var y0 = Math.floor(y);
+        var z0 = Math.floor(z);
+        var tx = x - x0;
+        var ty = y - y0;
+        var tz = z - z0;
+        tx = tx * tx * (3 - 2 * tx);
+        ty = ty * ty * (3 - 2 * ty);
+        tz = tz * tz * (3 - 2 * tz);
+        var c000 = latticeValue(seed, x0, y0, z0, salt);
+        var c100 = latticeValue(seed, x0 + 1, y0, z0, salt);
+        var c010 = latticeValue(seed, x0, y0 + 1, z0, salt);
+        var c110 = latticeValue(seed, x0 + 1, y0 + 1, z0, salt);
+        var c001 = latticeValue(seed, x0, y0, z0 + 1, salt);
+        var c101 = latticeValue(seed, x0 + 1, y0, z0 + 1, salt);
+        var c011 = latticeValue(seed, x0, y0 + 1, z0 + 1, salt);
+        var c111 = latticeValue(seed, x0 + 1, y0 + 1, z0 + 1, salt);
+        var x00 = c000 + (c100 - c000) * tx;
+        var x10 = c010 + (c110 - c010) * tx;
+        var x01 = c001 + (c101 - c001) * tx;
+        var x11 = c011 + (c111 - c011) * tx;
+        var y0Value = x00 + (x10 - x00) * ty;
+        var y1Value = x01 + (x11 - x01) * ty;
+        return y0Value + (y1Value - y0Value) * tz;
+      }
+      function fractalNoise(x, y, z, seed, salt, frequencies) {
+        var total = 0;
+        var weight = 0;
+        for (var i = 0; i < frequencies.length; i++) {
+          var amplitude = 1 / (i + 1);
+          var frequency = frequencies[i];
+          total += valueNoise3(x * frequency, y * frequency, z * frequency, seed, salt + i) * amplitude;
+          weight += amplitude;
+        }
+        return total / weight;
+      }
+      function pixelWavelengthFrequencies(modelPixelScale, wavelengths) {
+        return wavelengths.map(function(wavelength) {
+          return modelPixelScale / wavelength;
+        });
+      }
+      function normalizedStrength(value) {
+        var number = Number(value);
+        if (!isFinite(number)) return 0;
+        return clamp(number, 0, 1);
+      }
+      function buildFields(surface, seed) {
+        var count = surface.mask.length;
+        var fields = {
+          weather: new Float32Array(count),
+          chips: new Float32Array(count),
+          corrosion: new Float32Array(count),
+          detail: new Float32Array(count),
+          texelGrain: new Float32Array(count),
+          edge: new Float32Array(count),
+          up: new Float32Array(count)
+        };
+        var seedValue = hashSeed(seed);
+        var min = surface.bounds.min;
+        var max = surface.bounds.max;
+        var size = [
+          Math.max(max[0] - min[0], 1),
+          Math.max(max[1] - min[1], 1),
+          Math.max(max[2] - min[2], 1)
+        ];
+        var modelScale = Math.max(size[0], size[1], size[2], 1);
+        var medianPixelDensity = Number(surface.medianPixelDensity);
+        if (!isFinite(medianPixelDensity) || medianPixelDensity <= 0) medianPixelDensity = 1;
+        var modelPixelScale = modelScale * medianPixelDensity;
+        var textureWidth = Number(surface.width) || count;
+        var weatherFrequencies = pixelWavelengthFrequencies(modelPixelScale, [80, 32, 12]);
+        var chipFrequencies = pixelWavelengthFrequencies(modelPixelScale, [32, 12, 5]);
+        var corrosionFrequencies = pixelWavelengthFrequencies(modelPixelScale, [96, 32, 12]);
+        for (var i = 0; i < count; i++) {
+          if (!surface.mask[i]) continue;
+          var offset = i * 3;
+          var x = (surface.positions[offset] - min[0]) / modelScale;
+          var y = (surface.positions[offset + 1] - min[1]) / modelScale;
+          var z = (surface.positions[offset + 2] - min[2]) / modelScale;
+          fields.weather[i] = fractalNoise(x, y, z, seedValue, 11, weatherFrequencies);
+          fields.chips[i] = fractalNoise(x, y, z, seedValue, 31, chipFrequencies);
+          fields.corrosion[i] = fractalNoise(x, y, z, seedValue, 53, corrosionFrequencies);
+          var texelX = i % textureWidth;
+          var texelY = Math.floor(i / textureWidth);
+          fields.texelGrain[i] = latticeValue(seedValue, texelX, texelY, 0, 89);
+          fields.detail[i] = valueNoise3(x * 47, y * 47, z * 47, seedValue, 71) * 0.7 + fields.texelGrain[i] * 0.3;
+          var localPixelDensity = surface.pixelDensity ? Number(surface.pixelDensity[i]) : medianPixelDensity;
+          if (!isFinite(localPixelDensity) || localPixelDensity <= 0) localPixelDensity = medianPixelDensity;
+          fields.edge[i] = clamp(1 - surface.edgeDistance[i] * localPixelDensity / 3.5, 0, 1);
+          fields.up[i] = clamp(surface.normals[offset + 1], -1, 1);
+        }
+        return fields;
+      }
+      function validateSources(sources, surface) {
+        var list = sources || [];
+        list.forEach(function(source) {
+          if (!source || source.width * source.height !== surface.mask.length) {
+            throw new Error("\u6E90\u6D82\u88C5\u5C3A\u5BF8\u4E0E\u8868\u9762\u91C7\u6837\u5C3A\u5BF8\u4E0D\u4E00\u81F4");
+          }
+          if (!source.data || source.data.length !== source.width * source.height * 4) {
+            throw new Error("\u6E90\u6D82\u88C5\u50CF\u7D20\u6570\u636E\u65E0\u6548: " + (source.name || source.uuid || "unknown"));
+          }
+          for (var i = 3; i < source.data.length; i += 4) {
+            if (source.data[i] !== 0 && source.data[i] !== 255) {
+              throw new Error("\u6E90\u6D82\u88C5\u542B\u6709\u534A\u900F\u660E\u50CF\u7D20\uFF0C\u9996\u7248\u53EA\u652F\u6301\u4E8C\u503C alpha: " + (source.name || source.uuid || "unknown"));
+            }
+          }
+        });
+        return list;
+      }
+      function generateStage(sourcePixels, surface, fields, settings2, stage) {
+        var count = surface.mask.length;
+        var output = new Uint8ClampedArray(sourcePixels.length);
+        var progress = stage / STAGE_COUNT;
+        var weathering = settings2.weatheringStrength;
+        var paintLoss = settings2.paintLossStrength;
+        var corrosion = settings2.corrosionStrength;
+        var rustProgress = clamp((progress - 0.12) / 0.88, 0, 1);
+        var coveredPixels = 0;
+        for (var i = 0; i < count; i++) {
+          var pixelOffset = i * 4;
+          var alpha = sourcePixels[pixelOffset + 3];
+          if (!surface.mask[i] || alpha === 0) continue;
+          var originalR = sourcePixels[pixelOffset];
+          var originalG = sourcePixels[pixelOffset + 1];
+          var originalB = sourcePixels[pixelOffset + 2];
+          var r = originalR;
+          var g = originalG;
+          var b = originalB;
+          var effectActive = false;
+          if (weathering > 0) {
+            var weatherThreshold = 1 - weathering * progress * 0.74;
+            var weatherSignal = fields.weather[i] + (fields.texelGrain[i] - 0.5) * 0.08 + Math.max(fields.up[i], 0) * 0.055;
+            var weatherMask = smoothstep(weatherThreshold - 0.13, weatherThreshold + 0.08, weatherSignal);
+            var weatherAmount = weatherMask * weathering * 0.42;
+            if (weatherMask > 0) effectActive = true;
+            if (weatherAmount > 0) {
+              var luminance = originalR * 0.2126 + originalG * 0.7152 + originalB * 0.0722;
+              var dust = luminance * 0.78 + 24 + fields.detail[i] * 9;
+              r += (dust - r) * weatherAmount;
+              g += (dust - g) * weatherAmount;
+              b += (dust - b) * weatherAmount;
+            }
+          }
+          var chipScore = fields.chips[i] + (fields.texelGrain[i] - 0.5) * 0.1 + fields.edge[i] * 0.22;
+          var chipThreshold = 1.04 - paintLoss * progress * 0.78;
+          if (paintLoss > 0 && chipScore > chipThreshold) {
+            effectActive = true;
+            var chipAge = clamp((chipScore - chipThreshold) / Math.max(0.12, 1.45 - chipThreshold), 0, 1);
+            var metal = 183 + fields.detail[i] * 43;
+            var metalR = metal + 9;
+            var metalG = metal + 13;
+            var metalB = metal + 17;
+            var metalAmount = paintLoss * (0.78 + chipAge * 0.22);
+            r += (metalR - r) * metalAmount;
+            g += (metalG - g) * metalAmount;
+            b += (metalB - b) * metalAmount;
+          }
+          if (corrosion > 0 && rustProgress > 0) {
+            var rustScore = fields.corrosion[i] * 0.62 + fields.chips[i] * 0.3 + (fields.texelGrain[i] - 0.5) * 0.08 + fields.edge[i] * 0.1;
+            var rustThreshold = 0.98 - corrosion * rustProgress * 0.68;
+            if (rustScore > rustThreshold) {
+              effectActive = true;
+              var rustAge = clamp((rustScore - rustThreshold) / Math.max(0.12, 1.2 - rustThreshold), 0, 1);
+              var rustR = 105 + fields.detail[i] * 78;
+              var rustG = 39 + fields.detail[i] * 47;
+              var rustB = 18 + fields.detail[i] * 29;
+              var rustAmount = corrosion * (0.58 + rustAge * 0.38);
+              r += (rustR - r) * rustAmount;
+              g += (rustG - g) * rustAmount;
+              b += (rustB - b) * rustAmount;
+            }
+          }
+          r = Math.round(clamp(r, 0, 255));
+          g = Math.round(clamp(g, 0, 255));
+          b = Math.round(clamp(b, 0, 255));
+          if (!effectActive) continue;
+          output[pixelOffset] = r;
+          output[pixelOffset + 1] = g;
+          output[pixelOffset + 2] = b;
+          output[pixelOffset + 3] = 255;
+          coveredPixels++;
+        }
+        return {
+          stage,
+          data: output,
+          coveredPixels
+        };
+      }
+      function generateAgingStages(sources, surface, options) {
+        options = options || {};
+        if (!surface || !surface.mask || !surface.positions || !surface.bounds) {
+          throw new Error("\u7F3A\u5C11\u6709\u6548\u7684\u6A21\u578B\u8868\u9762\u91C7\u6837\u6570\u636E");
+        }
+        var settings2 = {
+          seed: String(options.seed == null ? "0" : options.seed),
+          weatheringStrength: normalizedStrength(options.weatheringStrength),
+          paintLossStrength: normalizedStrength(options.paintLossStrength),
+          corrosionStrength: normalizedStrength(options.corrosionStrength)
+        };
+        if (!settings2.weatheringStrength && !settings2.paintLossStrength && !settings2.corrosionStrength) {
+          throw new Error("\u81F3\u5C11\u5C06\u4E00\u9879\u505A\u65E7\u5F3A\u5EA6\u8BBE\u4E3A\u5927\u4E8E 0");
+        }
+        var sourceList = validateSources(sources, surface);
+        var fields = buildFields(surface, settings2.seed);
+        return sourceList.map(function(source) {
+          var stages = [];
+          for (var stage = 1; stage <= STAGE_COUNT; stage++) {
+            stages.push(generateStage(source.data, surface, fields, settings2, stage));
+          }
+          return {
+            sourceUuid: source.uuid,
+            sourceName: source.name || "",
+            sourceFolder: source.folder || "",
+            width: source.width,
+            height: source.height,
+            stages
+          };
+        });
+      }
+      async function generateAgingStagesAsync(sources, surface, options, onProgress) {
+        options = options || {};
+        if (!surface || !surface.mask || !surface.positions || !surface.bounds) {
+          throw new Error("\u7F3A\u5C11\u6709\u6548\u7684\u6A21\u578B\u8868\u9762\u91C7\u6837\u6570\u636E");
+        }
+        var settings2 = {
+          seed: String(options.seed == null ? "0" : options.seed),
+          weatheringStrength: normalizedStrength(options.weatheringStrength),
+          paintLossStrength: normalizedStrength(options.paintLossStrength),
+          corrosionStrength: normalizedStrength(options.corrosionStrength)
+        };
+        if (!settings2.weatheringStrength && !settings2.paintLossStrength && !settings2.corrosionStrength) {
+          throw new Error("\u81F3\u5C11\u5C06\u4E00\u9879\u505A\u65E7\u5F3A\u5EA6\u8BBE\u4E3A\u5927\u4E8E 0");
+        }
+        var sourceList = validateSources(sources, surface);
+        var fields = buildFields(surface, settings2.seed);
+        var results = [];
+        var sourcesList = sourceList;
+        var total = sourcesList.length * STAGE_COUNT;
+        var completed = 0;
+        for (var sourceIndex = 0; sourceIndex < sourcesList.length; sourceIndex++) {
+          var source = sourcesList[sourceIndex];
+          var stages = [];
+          for (var stage = 1; stage <= STAGE_COUNT; stage++) {
+            stages.push(generateStage(source.data, surface, fields, settings2, stage));
+            completed++;
+            if (typeof onProgress === "function") onProgress(completed / total, source.name, stage);
+            await new Promise(function(resolve) {
+              setTimeout(resolve, 0);
+            });
+          }
+          results.push({
+            sourceUuid: source.uuid,
+            sourceName: source.name || "",
+            sourceFolder: source.folder || "",
+            width: source.width,
+            height: source.height,
+            stages
+          });
+        }
+        return results;
+      }
+      module.exports = {
+        STAGE_COUNT,
+        generateAgingStages,
+        generateAgingStagesAsync,
+        _internals: {
+          hashSeed,
+          latticeValue,
+          valueNoise3,
+          fractalNoise,
+          buildFields,
+          validateSources,
+          pixelWavelengthFrequencies,
+          generateStage
+        }
+      };
+    }
+  });
+
+  // src/services/aging_texture_project.js
+  var require_aging_texture_project = __commonJS({
+    "src/services/aging_texture_project.js"(exports, module) {
+      "use strict";
+      init_define_BUILTIN_CONNECTORS();
+      init_define_BUILTIN_CONTROL_GROUPS();
+      init_define_BUILTIN_LANG();
+      init_define_BUILTIN_MATERIALS();
+      init_define_BUILTIN_PACK_META();
+      init_define_BUILTIN_SUBSYSTEMS();
+      init_define_SCHEMAS();
+      var PROPERTY_NAME = "machine_max_aging_textures";
+      var STAGE_COUNT = 16;
+      var UNDO_ASPECT = "machine_max_aging_textures";
+      var UNDO_SNAPSHOT_KEY = "_machine_max_aging_texture_manifest";
+      var undoListeners = [];
+      function isObject(value) {
+        return value !== null && typeof value === "object" && !Array.isArray(value);
+      }
+      function emptyManifest() {
+        return { version: 1, sources: {} };
+      }
+      function cloneManifest(manifest) {
+        return JSON.parse(JSON.stringify(manifest || emptyManifest()));
+      }
+      function registerUndoHooks() {
+        if (undoListeners.length) return true;
+        if (typeof Blockbench === "undefined" || typeof Blockbench.on !== "function") return false;
+        undoListeners.push(Blockbench.on("create_undo_save", function(data) {
+          if (!data || !data.aspects || !data.aspects[UNDO_ASPECT] || !data.save || !Project || Project === 0) return;
+          data.save[UNDO_SNAPSHOT_KEY] = {
+            projectUuid: Project.uuid || "",
+            manifest: cloneManifest(getManifest())
+          };
+        }));
+        undoListeners.push(Blockbench.on("load_undo_save", function(data) {
+          var snapshot = data && data.save && data.save[UNDO_SNAPSHOT_KEY];
+          if (!snapshot || !Project || Project === 0) return;
+          if (snapshot.projectUuid && Project.uuid && snapshot.projectUuid !== Project.uuid) return;
+          Project[PROPERTY_NAME] = cloneManifest(snapshot.manifest);
+        }));
+        return true;
+      }
+      function unregisterUndoHooks() {
+        undoListeners.forEach(function(dispose) {
+          if (typeof dispose === "function") dispose();
+        });
+        undoListeners = [];
+      }
+      function registerProjectProperty() {
+        if (typeof ModelProject === "undefined" || !ModelProject.properties) return false;
+        if (!ModelProject.properties[PROPERTY_NAME]) {
+          var existing = Project && Project !== 0 ? Project[PROPERTY_NAME] : null;
+          new Property(ModelProject, "object", PROPERTY_NAME, {
+            default: emptyManifest(),
+            exposed: false
+          });
+          if (isObject(existing)) Project[PROPERTY_NAME] = existing;
+        }
+        registerUndoHooks();
+        return true;
+      }
+      function getManifest() {
+        if (!Project || Project === 0) throw new Error("\u8BF7\u5148\u6253\u5F00 Blockbench \u9879\u76EE");
+        if (!isObject(Project[PROPERTY_NAME]) || !isObject(Project[PROPERTY_NAME].sources)) {
+          Project[PROPERTY_NAME] = emptyManifest();
+        }
+        return Project[PROPERTY_NAME];
+      }
+      function hashPixels(data, width, height) {
+        var hash = 2166136261;
+        hash = Math.imul(hash ^ width >>> 0, 16777619);
+        hash = Math.imul(hash ^ height >>> 0, 16777619);
+        for (var i = 0; i < data.length; i++) {
+          hash = Math.imul(hash ^ data[i], 16777619);
+        }
+        return (hash >>> 0).toString(16).padStart(8, "0");
+      }
+      function baseName(textureName) {
+        var name = String(textureName || "texture").replace(/\\/g, "/").split("/").pop();
+        return name.replace(/\.[^.]+$/, "") || "texture";
+      }
+      function stageName(sourceName, stage) {
+        return baseName(sourceName) + "_wear_" + String(stage).padStart(2, "0");
+      }
+      function textureByUuid(uuid) {
+        var textures = Project && Project !== 0 && Array.isArray(Project.textures) ? Project.textures : [];
+        return textures.find(function(texture) {
+          return texture && texture.uuid === uuid;
+        }) || null;
+      }
+      function imageDataOf(texture) {
+        if (!texture || !texture.canvas || !texture.ctx || texture.canvas.width < 1 || texture.canvas.height < 1) {
+          throw new Error("\u751F\u6210\u8D34\u56FE\u7684\u753B\u5E03\u5C1A\u672A\u5C31\u7EEA");
+        }
+        return texture.ctx.getImageData(0, 0, texture.canvas.width, texture.canvas.height);
+      }
+      function analyzeTargets(sources) {
+        var manifest = cloneManifest(getManifest());
+        var textures = Project && Project !== 0 && Array.isArray(Project.textures) ? Project.textures : [];
+        var reservedNames = {};
+        var plans = [];
+        var modified = [];
+        var conflicts = [];
+        (sources || []).forEach(function(source) {
+          if (!source || !source.uuid) {
+            conflicts.push("\u6E90\u6D82\u88C5\u7F3A\u5C11\u7A33\u5B9A UUID");
+            return;
+          }
+          var sourceRecord = manifest.sources[source.uuid];
+          var outputs = sourceRecord && isObject(sourceRecord.outputs) ? sourceRecord.outputs : {};
+          for (var stage = 1; stage <= STAGE_COUNT; stage++) {
+            var name = stageName(source.name, stage);
+            var lowerName = name.toLowerCase();
+            if (reservedNames[lowerName]) {
+              conflicts.push("\u591A\u5F20\u6E90\u6D82\u88C5\u4F1A\u751F\u6210\u540C\u540D\u8D34\u56FE: " + name);
+              continue;
+            }
+            reservedNames[lowerName] = true;
+            var previous = outputs[String(stage)];
+            var existing = previous && previous.uuid ? textureByUuid(previous.uuid) : null;
+            var sameName = textures.find(function(texture) {
+              return texture && String(texture.name || "").toLowerCase() === lowerName;
+            }) || null;
+            if (sameName && sameName !== existing) {
+              conflicts.push("\u8D34\u56FE\u5217\u8868\u4E2D\u5DF2\u6709\u540C\u540D\u7EB9\u7406\uFF0C\u672A\u786E\u8BA4\u5176\u4E3A\u751F\u6210\u7ED3\u679C: " + name);
+              continue;
+            }
+            if (previous && previous.uuid && !existing && sameName) {
+              conflicts.push("\u505A\u65E7\u8BB0\u5F55\u6307\u5411\u7684\u7EB9\u7406\u5DF2\u4E0D\u5B58\u5728\uFF0C\u4F46\u540C\u540D\u7EB9\u7406\u88AB\u5176\u4ED6\u8D44\u6E90\u5360\u7528: " + name);
+              continue;
+            }
+            var isModified = false;
+            if (existing) {
+              try {
+                var current = imageDataOf(existing);
+                var currentHash = hashPixels(current.data, current.width, current.height);
+                isModified = current.width !== Number(previous.width) || current.height !== Number(previous.height) || existing.name !== name || !previous.baselineHash || currentHash !== previous.baselineHash;
+              } catch (e) {
+                isModified = true;
+              }
+            }
+            if (isModified) modified.push({ source, stage, texture: existing, name });
+            plans.push({
+              source,
+              stage,
+              name,
+              previous: previous || null,
+              existing,
+              modified: isModified
+            });
+          }
+        });
+        return { plans, modified, conflicts };
+      }
+      function imageDataForCanvas(texture, stage, width, height) {
+        texture.canvas.width = width;
+        texture.canvas.height = height;
+        texture.ctx = texture.canvas.getContext("2d", { willReadFrequently: true });
+        texture.width = width;
+        texture.height = height;
+        var image = texture.ctx.createImageData(width, height);
+        image.data.set(stage.data);
+        texture.ctx.putImageData(image, 0, 0);
+        texture.updateChangesAfterEdit();
+      }
+      function commitGeneratedTextures(results, options) {
+        options = options || {};
+        var sources = (results || []).map(function(result) {
+          return {
+            uuid: result.sourceUuid,
+            name: result.sourceName,
+            folder: result.sourceFolder,
+            width: result.width,
+            height: result.height
+          };
+        });
+        var analysis = analyzeTargets(sources);
+        if (analysis.conflicts.length) throw new Error(analysis.conflicts.join("\n"));
+        if (analysis.modified.length && options.allowOverwriteModified !== true) {
+          throw new Error("\u90E8\u5206\u9636\u6BB5\u8D34\u56FE\u5DF2\u88AB\u624B\u7ED8\u4FEE\u6539\uFF0C\u987B\u663E\u5F0F\u786E\u8BA4\u540E\u624D\u80FD\u8986\u76D6");
+        }
+        var planByKey = {};
+        analysis.plans.forEach(function(plan) {
+          planByKey[plan.source.uuid + ":" + plan.stage] = plan;
+        });
+        var originalManifest = getManifest();
+        var manifest = cloneManifest(originalManifest);
+        var affected = [];
+        var updated = [];
+        var created = [];
+        var prior = analysis.plans.filter(function(plan) {
+          return plan.existing;
+        }).map(function(plan) {
+          return plan.existing;
+        });
+        var undoStarted = typeof Undo !== "undefined" && Undo && typeof Undo.initEdit === "function";
+        var beforeAspects = { textures: prior, bitmap: true };
+        beforeAspects[UNDO_ASPECT] = true;
+        if (undoStarted) Undo.initEdit(beforeAspects);
+        try {
+          (results || []).forEach(function(result) {
+            var outputs = {};
+            result.stages.forEach(function(stage) {
+              var plan = planByKey[result.sourceUuid + ":" + stage.stage];
+              if (!plan) throw new Error("\u7F3A\u5C11\u9636\u6BB5\u8D34\u56FE\u8BA1\u5212: " + stage.stage);
+              var texture = plan.existing;
+              if (!texture) {
+                texture = new Texture({ name: plan.name, folder: result.sourceFolder || "" });
+                created.push(texture);
+              } else {
+                updated.push(texture);
+                texture.name = plan.name;
+                texture.folder = result.sourceFolder || "";
+              }
+              imageDataForCanvas(texture, stage, result.width, result.height);
+              if (!plan.existing) texture.add(false);
+              affected.push(texture);
+              outputs[String(stage.stage)] = {
+                uuid: texture.uuid,
+                name: plan.name,
+                width: result.width,
+                height: result.height,
+                baselineHash: hashPixels(stage.data, result.width, result.height)
+              };
+            });
+            manifest.sources[result.sourceUuid] = {
+              sourceName: result.sourceName,
+              sourceFolder: result.sourceFolder || "",
+              width: result.width,
+              height: result.height,
+              settings: Object.assign({}, options.settings || {}),
+              outputs
+            };
+          });
+          Project[PROPERTY_NAME] = manifest;
+          if (undoStarted && typeof Undo.finishEdit === "function") {
+            var afterAspects = { textures: affected, bitmap: true };
+            afterAspects[UNDO_ASPECT] = true;
+            Undo.finishEdit("\u751F\u6210\u505A\u65E7\u9636\u6BB5\u8D34\u56FE", afterAspects);
+          }
+        } catch (e) {
+          Project[PROPERTY_NAME] = originalManifest;
+          if (undoStarted && typeof Undo.cancelEdit === "function") {
+            try {
+              Undo.cancelEdit(true);
+            } catch (cancelError) {
+            }
+          }
+          created.forEach(function(texture) {
+            if (Project.textures.includes(texture)) texture.remove(true);
+          });
+          throw e;
+        }
+        if ("saved" in Project) Project.saved = false;
+        if (affected[0] && typeof affected[0].select === "function") affected[0].select();
+        return {
+          created: created.length,
+          updated: updated.length,
+          modifiedOverwritten: analysis.modified.length,
+          textures: affected
+        };
+      }
+      function collectGeneratedSources() {
+        var manifest = getManifest();
+        return Object.keys(manifest.sources).map(function(sourceUuid) {
+          var record = manifest.sources[sourceUuid];
+          var sourceTexture = textureByUuid(sourceUuid);
+          return {
+            sourceUuid,
+            sourceName: sourceTexture ? sourceTexture.name : record.sourceName,
+            sourceFolder: sourceTexture ? sourceTexture.folder : record.sourceFolder,
+            outputs: record.outputs || {}
+          };
+        });
+      }
+      function inspectOutput(source, stage) {
+        var manifest = getManifest();
+        var record = manifest.sources[source.sourceUuid];
+        var output = record && record.outputs ? record.outputs[String(stage)] : null;
+        if (!output || !output.uuid) return null;
+        var texture = textureByUuid(output.uuid);
+        if (!texture) return null;
+        return { source, stage, texture, output };
+      }
+      module.exports = {
+        PROPERTY_NAME,
+        STAGE_COUNT,
+        registerProjectProperty,
+        registerUndoHooks,
+        unregisterUndoHooks,
+        getManifest,
+        hashPixels,
+        stageName,
+        analyzeTargets,
+        commitGeneratedTextures,
+        collectGeneratedSources,
+        inspectOutput,
+        _internals: {
+          emptyManifest,
+          cloneManifest,
+          baseName,
+          imageDataOf,
+          imageDataForCanvas,
+          textureByUuid
+        }
+      };
+    }
+  });
+
+  // src/services/aging_texture_export.js
+  var require_aging_texture_export = __commonJS({
+    "src/services/aging_texture_export.js"(exports, module) {
+      "use strict";
+      init_define_BUILTIN_CONNECTORS();
+      init_define_BUILTIN_CONTROL_GROUPS();
+      init_define_BUILTIN_LANG();
+      init_define_BUILTIN_MATERIALS();
+      init_define_BUILTIN_PACK_META();
+      init_define_BUILTIN_SUBSYSTEMS();
+      init_define_SCHEMAS();
+      var fs = __require("fs");
+      var path = __require("path");
+      var projectService = require_aging_texture_project();
+      var RESOURCE_SEGMENT_RE = /^[a-z0-9_.-]+$/;
+      var WINDOWS_DEVICE_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+      function safeSegments(value, label) {
+        var text = String(value || "").replace(/\\/g, "/");
+        if (!text) return [];
+        if (text.charAt(0) === "/" || /^[a-z]:/i.test(text)) throw new Error(label + " \u4E0D\u80FD\u662F\u7EDD\u5BF9\u8DEF\u5F84");
+        var segments = text.split("/");
+        segments.forEach(function(segment) {
+          if (!segment || segment === "." || segment === ".." || !RESOURCE_SEGMENT_RE.test(segment)) {
+            throw new Error(label + " \u542B\u6709\u4E0D\u5B89\u5168\u7684\u8DEF\u5F84\u6BB5: " + segment);
+          }
+        });
+        return segments;
+      }
+      function assertContained(root, target) {
+        var relative = path.relative(root, target);
+        if (!relative || relative === ".") return;
+        if (relative === ".." || relative.indexOf(".." + path.sep) === 0 || path.isAbsolute(relative)) {
+          throw new Error("\u5BFC\u51FA\u8DEF\u5F84\u8D8A\u51FA\u6240\u9009\u76EE\u5F55");
+        }
+      }
+      function pngBuffer(texture) {
+        var dataUrl = texture.canvas.toDataURL("image/png");
+        var match = /^data:image\/png;base64,([a-z0-9+/=]+)$/i.exec(dataUrl);
+        if (!match) throw new Error("\u65E0\u6CD5\u5C06\u8D34\u56FE\u7F16\u7801\u4E3A PNG: " + texture.name);
+        return Buffer.from(match[1], "base64");
+      }
+      function planExport(rootDirectory, sources) {
+        if (!rootDirectory || typeof rootDirectory !== "string") throw new Error("\u8BF7\u9009\u62E9 PNG \u5BFC\u51FA\u76EE\u5F55");
+        var root = path.resolve(rootDirectory);
+        var files = [];
+        var targetMap = {};
+        var alphaWarnings = [];
+        (sources || []).forEach(function(source) {
+          var folders = safeSegments(source.sourceFolder, "\u7EB9\u7406\u6587\u4EF6\u5939");
+          for (var stage = 1; stage <= projectService.STAGE_COUNT; stage++) {
+            var record = projectService.inspectOutput(source, stage);
+            if (!record) throw new Error("\u9636\u6BB5 " + stage + " \u7684\u751F\u6210\u7EB9\u7406\u7F3A\u5931: " + source.sourceName);
+            var fileStem = String(record.output.name || record.texture.name || "").replace(/\.[^.]+$/, "");
+            if (!fileStem || !RESOURCE_SEGMENT_RE.test(fileStem) || WINDOWS_DEVICE_RE.test(fileStem)) {
+              throw new Error("\u9636\u6BB5\u8D34\u56FE\u540D\u79F0\u4E0D\u7B26\u5408\u8D44\u6E90\u8DEF\u5F84\u89C4\u5219: " + fileStem);
+            }
+            var width = record.texture.canvas.width;
+            var height = record.texture.canvas.height;
+            if (width !== Number(record.output.width) || height !== Number(record.output.height)) {
+              throw new Error("\u9636\u6BB5\u8D34\u56FE\u5C3A\u5BF8\u5DF2\u53D8\u5316\uFF0C\u4E0D\u80FD\u6309\u751F\u6210\u8BB0\u5F55\u5BFC\u51FA: " + record.texture.name);
+            }
+            var image = record.texture.ctx.getImageData(0, 0, width, height);
+            var nonBinary = 0;
+            for (var i = 3; i < image.data.length; i += 4) {
+              if (image.data[i] !== 0 && image.data[i] !== 255) nonBinary++;
+            }
+            if (nonBinary) alphaWarnings.push({ texture: record.texture.name, pixels: nonBinary });
+            var target = path.resolve(root, folders.join(path.sep), fileStem + ".png");
+            assertContained(root, target);
+            var targetKey = path.sep === "\\" ? target.toLowerCase() : target;
+            if (targetMap[targetKey]) throw new Error("\u591A\u4E2A\u9636\u6BB5\u8D34\u56FE\u4F1A\u5199\u5165\u540C\u4E00\u8DEF\u5F84: " + target);
+            targetMap[targetKey] = true;
+            files.push({
+              sourceUuid: source.sourceUuid,
+              sourceName: source.sourceName,
+              stage,
+              texture: record.texture,
+              target,
+              exists: fs.existsSync(target),
+              content: pngBuffer(record.texture)
+            });
+          }
+        });
+        if (alphaWarnings.length) {
+          var detail = alphaWarnings.slice(0, 5).map(function(item) {
+            return item.texture + " (" + item.pixels + " \u4E2A\u534A\u900F\u660E\u50CF\u7D20)";
+          }).join("\u3001");
+          throw new Error("\u505A\u65E7\u9636\u6BB5\u8D34\u56FE\u5FC5\u987B\u4F7F\u7528\u4E8C\u503C alpha\u3002\u8BF7\u5728 Paint \u6A21\u5F0F\u4FEE\u590D\uFF1A" + detail);
+        }
+        return {
+          root,
+          files,
+          overwriteCount: files.filter(function(file) {
+            return file.exists;
+          }).length,
+          newCount: files.filter(function(file) {
+            return !file.exists;
+          }).length
+        };
+      }
+      function writePlan(plan) {
+        if (!plan || !Array.isArray(plan.files) || !plan.root) throw new Error("\u5BFC\u51FA\u8BA1\u5212\u65E0\u6548");
+        var token = Date.now().toString(36) + "-" + Math.floor(Math.random() * 16777216).toString(36);
+        var staged = [];
+        var committed = [];
+        try {
+          plan.files.forEach(function(file, index) {
+            fs.mkdirSync(path.dirname(file.target), { recursive: true });
+            if (!file.exists && fs.existsSync(file.target)) {
+              throw new Error("\u5BFC\u51FA\u671F\u95F4\u51FA\u73B0\u540C\u540D\u6587\u4EF6\uFF0C\u5DF2\u505C\u6B62\u4EE5\u907F\u514D\u672A\u7ECF\u786E\u8BA4\u8986\u76D6: " + file.target);
+            }
+            var temp = file.target + ".mm-aging-" + token + "-" + index + ".tmp";
+            fs.writeFileSync(temp, file.content);
+            staged.push({ file, temp, backup: "", hadOriginal: fs.existsSync(file.target) });
+          });
+          staged.forEach(function(entry2, index) {
+            if (entry2.hadOriginal) {
+              entry2.backup = entry2.file.target + ".mm-aging-" + token + "-" + index + ".bak";
+              fs.renameSync(entry2.file.target, entry2.backup);
+            }
+            fs.renameSync(entry2.temp, entry2.file.target);
+            committed.push(entry2);
+          });
+        } catch (e) {
+          for (var i = committed.length - 1; i >= 0; i--) {
+            var entry = committed[i];
+            if (fs.existsSync(entry.file.target)) fs.unlinkSync(entry.file.target);
+            if (entry.backup && fs.existsSync(entry.backup)) fs.renameSync(entry.backup, entry.file.target);
+          }
+          staged.forEach(function(entry2) {
+            if (fs.existsSync(entry2.temp)) fs.unlinkSync(entry2.temp);
+            if (entry2.backup && fs.existsSync(entry2.backup) && !fs.existsSync(entry2.file.target)) {
+              fs.renameSync(entry2.backup, entry2.file.target);
+            }
+          });
+          throw e;
+        }
+        staged.forEach(function(entry2) {
+          if (entry2.backup && fs.existsSync(entry2.backup)) fs.unlinkSync(entry2.backup);
+        });
+        return staged.map(function(entry2) {
+          return entry2.file.target;
+        });
+      }
+      module.exports = {
+        planExport,
+        writePlan,
+        _internals: {
+          safeSegments,
+          assertContained,
+          pngBuffer
+        }
+      };
+    }
+  });
+
+  // src/services/aging_texture_preview.js
+  var require_aging_texture_preview = __commonJS({
+    "src/services/aging_texture_preview.js"(exports, module) {
+      "use strict";
+      init_define_BUILTIN_CONNECTORS();
+      init_define_BUILTIN_CONTROL_GROUPS();
+      init_define_BUILTIN_LANG();
+      init_define_BUILTIN_MATERIALS();
+      init_define_BUILTIN_PACK_META();
+      init_define_BUILTIN_SUBSYSTEMS();
+      init_define_SCHEMAS();
+      function createLayer(texture, name, data, width, height) {
+        if (typeof TextureLayer === "undefined") throw new Error("\u5F53\u524D Blockbench \u7248\u672C\u6CA1\u6709\u8D34\u56FE\u56FE\u5C42 API");
+        var layer = new TextureLayer({ name, offset: [0, 0], scale: [1, 1] }, texture);
+        layer.name = name;
+        layer.offset[0] = 0;
+        layer.offset[1] = 0;
+        layer.scale[0] = 1;
+        layer.scale[1] = 1;
+        layer.opacity = 100;
+        layer.visible = true;
+        layer.blend_mode = "default";
+        layer.setSize(width, height);
+        var image = layer.ctx.createImageData(width, height);
+        image.data.set(data);
+        layer.ctx.putImageData(image, 0, 0);
+        return layer;
+      }
+      function snapshotTexture(texture) {
+        if (!texture || !texture.canvas || !texture.ctx || typeof texture.ctx.getImageData !== "function") {
+          throw new Error("\u65E0\u6CD5\u8BFB\u53D6\u6E90\u6D82\u88C5\u753B\u5E03");
+        }
+        if (!Array.isArray(texture.layers) || typeof texture.updateLayerChanges !== "function") {
+          throw new Error("\u6E90\u6D82\u88C5\u4E0D\u652F\u6301 Blockbench \u539F\u751F\u56FE\u5C42\u9884\u89C8");
+        }
+        var width = texture.canvas.width;
+        var height = texture.canvas.height;
+        return {
+          texture,
+          width,
+          height,
+          pixels: texture.ctx.getImageData(0, 0, width, height),
+          layersRef: texture.layers,
+          layers: texture.layers.slice(),
+          layersEnabled: texture.layers_enabled,
+          selectedLayer: texture.selected_layer,
+          saved: texture.saved
+        };
+      }
+      function restoreTexture(snapshot) {
+        var texture = snapshot.texture;
+        snapshot.layersRef.length = 0;
+        snapshot.layers.forEach(function(layer) {
+          snapshot.layersRef.push(layer);
+        });
+        texture.layers = snapshot.layersRef;
+        texture.layers_enabled = snapshot.layersEnabled;
+        texture.selected_layer = snapshot.selectedLayer;
+        texture.canvas.width = snapshot.width;
+        texture.canvas.height = snapshot.height;
+        texture.ctx.putImageData(snapshot.pixels, 0, 0);
+        texture.saved = snapshot.saved;
+        if (typeof texture.getOwnMaterial === "function") {
+          var material = texture.getOwnMaterial();
+          if (material && material.map) material.map.needsUpdate = true;
+        }
+        if (typeof UVEditor !== "undefined" && UVEditor.vue && UVEditor.vue.texture === texture && typeof UVEditor.updateOverlayCanvas === "function") {
+          UVEditor.updateOverlayCanvas();
+        }
+      }
+      function withOverlayLayers(overlays, render) {
+        var list = Array.isArray(overlays) ? overlays.filter(Boolean) : [];
+        if (!list.length) throw new Error("\u6CA1\u6709\u53EF\u7528\u4E8E\u6A21\u578B\u9884\u89C8\u7684\u6E90\u6D82\u88C5");
+        if (typeof render !== "function") throw new Error("\u7F3A\u5C11\u6A21\u578B\u622A\u56FE\u56DE\u8C03");
+        var snapshots = [];
+        var operationError = null;
+        try {
+          list.forEach(function(overlay) {
+            var texture = overlay.texture;
+            var width = Number(overlay.width);
+            var height = Number(overlay.height);
+            if (!Number.isInteger(width) || !Number.isInteger(height) || width !== texture.canvas.width || height !== texture.canvas.height || !overlay.data || overlay.data.length !== width * height * 4) {
+              throw new Error("\u505A\u65E7\u9636\u6BB5\u5C3A\u5BF8\u4E0E\u6E90\u6D82\u88C5\u4E0D\u4E00\u81F4");
+            }
+            var snapshot = snapshotTexture(texture);
+            snapshots.push(snapshot);
+            if (!snapshot.layersEnabled) {
+              var baseLayer = createLayer(texture, "\u9884\u89C8\u5E95\u56FE", snapshot.pixels.data, width, height);
+              texture.layers.push(baseLayer);
+              texture.layers_enabled = true;
+            }
+            texture.layers.push(createLayer(texture, "\u505A\u65E7\u6A21\u578B\u9884\u89C8", overlay.data, width, height));
+            texture.updateLayerChanges();
+            if (typeof texture.getOwnMaterial === "function") {
+              var material = texture.getOwnMaterial();
+              if (material && material.map) material.map.needsUpdate = true;
+            }
+          });
+          return render();
+        } catch (error) {
+          operationError = error;
+          throw error;
+        } finally {
+          var restoreError = null;
+          for (var i = snapshots.length - 1; i >= 0; i--) {
+            try {
+              restoreTexture(snapshots[i]);
+            } catch (error) {
+              if (!restoreError) restoreError = error;
+            }
+          }
+          if (restoreError && !operationError) throw restoreError;
+        }
+      }
+      module.exports = {
+        withOverlayLayers
+      };
+    }
+  });
+
+  // src/ui/dialogs/aging_texture_dialog.js
+  var require_aging_texture_dialog = __commonJS({
+    "src/ui/dialogs/aging_texture_dialog.js"(exports, module) {
+      "use strict";
+      init_define_BUILTIN_CONNECTORS();
+      init_define_BUILTIN_CONTROL_GROUPS();
+      init_define_BUILTIN_LANG();
+      init_define_BUILTIN_MATERIALS();
+      init_define_BUILTIN_PACK_META();
+      init_define_BUILTIN_SUBSYSTEMS();
+      init_define_SCHEMAS();
+      var sampler = require_aging_surface_sampler();
+      var generator = require_aging_texture_generator();
+      var projectService = require_aging_texture_project();
+      var textureExport = require_aging_texture_export();
+      var texturePreview = require_aging_texture_preview();
+      var iconGenerator = require_icon_generator();
+      var { getConfig } = require_persistence();
+      var { showToast: showToast2 } = require_notify();
+      var { createLogger: createLogger2 } = require_logger();
+      var path = __require("path");
+      var log2 = createLogger2("AgingTextureDialog");
+      var PREVIEW_STAGES = [1, 4, 8, 12, 16];
+      var MAX_OUTPUT_BYTES = 192 * 1024 * 1024;
+      function generatedTextureIds() {
+        var ids = {};
+        var manifest = projectService.getManifest();
+        Object.keys(manifest.sources || {}).forEach(function(sourceUuid) {
+          var outputs = manifest.sources[sourceUuid] && manifest.sources[sourceUuid].outputs;
+          Object.keys(outputs || {}).forEach(function(stage) {
+            var output = outputs[stage];
+            if (output && output.uuid) ids[output.uuid] = true;
+          });
+        });
+        return ids;
+      }
+      function resolveSourceTextures(textures, selectedTexture, generated, faceCounts) {
+        var projectTextures = (textures || []).filter(function(texture) {
+          return texture && texture.uuid;
+        });
+        var mappedTextures = projectTextures.filter(function(texture) {
+          return (faceCounts[texture.uuid] || 0) > 0;
+        });
+        var primaryTexture = mappedTextures.find(function(texture) {
+          return selectedTexture && texture.uuid === selectedTexture.uuid;
+        }) || mappedTextures[0] || null;
+        var candidates = primaryTexture ? projectTextures.filter(function(texture) {
+          return texture.uuid !== primaryTexture.uuid && !generated[texture.uuid];
+        }) : [];
+        var selectedIsMapped = !!(primaryTexture && selectedTexture && primaryTexture.uuid === selectedTexture.uuid);
+        return {
+          primaryTexture,
+          candidates,
+          selectedIsMapped,
+          error: primaryTexture ? "" : "\u5F53\u524D\u6A21\u578B\u6CA1\u6709\u7ED1\u5B9A\u5230 Cube \u9762\u7684\u8D34\u56FE\uFF0C\u65E0\u6CD5\u786E\u5B9A\u8868\u9762\u91C7\u6837\u6765\u6E90\u3002"
+        };
+      }
+      function sourceTextureOptions() {
+        var inspection = sampler.inspectProjectTextures();
+        var selectedTexture = typeof Texture !== "undefined" && Texture ? Texture.selected : null;
+        var resolved = resolveSourceTextures(
+          Project && Project !== 0 && Array.isArray(Project.textures) ? Project.textures : [],
+          selectedTexture,
+          generatedTextureIds(),
+          inspection.faceCounts
+        );
+        resolved.inspection = inspection;
+        return resolved;
+      }
+      function escapeHtml(value) {
+        return String(value == null ? "" : value).replace(/[&<>"']/g, function(character) {
+          return {
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+          }[character];
+        });
+      }
+      function buildSettingsForm(options) {
+        options = options || sourceTextureOptions();
+        var primary = options.primaryTexture;
+        var primaryCount = primary ? options.inspection.faceCounts[primary.uuid] || 0 : 0;
+        var primaryDimensions = primary ? (primary.canvas && primary.canvas.width || primary.width || 0) + "\xD7" + (primary.canvas && primary.canvas.height || primary.height || 0) : "";
+        var form = {
+          primarySource: {
+            type: "info",
+            text: primary ? "<b>\u8868\u9762\u91C7\u6837\u6765\u6E90\uFF08\u4ECE Cube \u9762\u7ED1\u5B9A\u81EA\u52A8\u8BC6\u522B\uFF09</b><br>" + escapeHtml(primary.name || "\u672A\u547D\u540D\u8D34\u56FE") + " \xB7 " + primaryDimensions + " \xB7 Cube \u9762 " + primaryCount + (options.selectedIsMapped ? " \xB7 \u5F53\u524D\u5DF2\u9009" : "") : "<b>\u5F53\u524D\u6A21\u578B\u6CA1\u6709\u7ED1\u5B9A\u5230 Cube \u9762\u7684\u8D34\u56FE\uFF0C\u65E0\u6CD5\u786E\u5B9A\u8868\u9762\u91C7\u6837\u6765\u6E90\u3002</b>"
+          },
+          seed: { type: "text", label: "\u968F\u673A\u79CD\u5B50", value: String(Date.now()), description: "\u76F8\u540C seed \u4E0E\u51E0\u4F55\u4F1A\u590D\u7528\u540C\u4E00\u635F\u4F24\u5206\u5E03" },
+          weatheringStrength: { type: "range", label: "\u6D82\u5C42\u98CE\u5316", value: 24, min: 0, max: 100, step: 1, force_step: true, editable_range_label: true, description: "\u892A\u8272\u4E0E\u5931\u9971\u548C\u5F3A\u5EA6" },
+          paintLossStrength: { type: "range", label: "\u6389\u6F06", value: 28, min: 0, max: 100, step: 1, force_step: true, editable_range_label: true, description: "\u8FB9\u7F18\u78E8\u635F\u3001\u6F06\u7247\u4E0E\u91D1\u5C5E\u9732\u5E95\u5F3A\u5EA6" },
+          corrosionStrength: { type: "range", label: "\u9508\u8680", value: 24, min: 0, max: 100, step: 1, force_step: true, editable_range_label: true, description: "\u9508\u8272\u8986\u76D6\u4E0E\u7F3A\u9677\u5468\u56F4\u6269\u5F20\u5F3A\u5EA6" }
+        };
+        options.candidates.forEach(function(texture, index) {
+          var count = options.inspection.faceCounts[texture.uuid] || 0;
+          var dimensions = (texture.canvas && texture.canvas.width || texture.width || 0) + "\xD7" + (texture.canvas && texture.canvas.height || texture.height || 0);
+          form["source_" + index] = {
+            type: "checkbox",
+            label: "\u8FFD\u52A0\u66FF\u6362\u6D82\u88C5\uFF1A" + (texture.name || "\u672A\u547D\u540D\u8D34\u56FE") + " \xB7 " + dimensions + " \xB7 Cube \u9762 " + count,
+            value: false
+          };
+        });
+        var materialNames = Object.keys(options.inspection.materialNames || {}).sort();
+        materialNames.forEach(function(name, index) {
+          form["exclude_material_" + index] = {
+            type: "checkbox",
+            label: "\u6392\u9664\u6750\u8D28\uFF1A" + name,
+            value: false
+          };
+        });
+        return {
+          form,
+          primaryTexture: options.primaryTexture,
+          candidates: options.candidates,
+          materialNames
+        };
+      }
+      function readSourcePixels(textures) {
+        return textures.map(function(texture) {
+          if (texture.frameCount && texture.frameCount > 1) throw new Error("\u9996\u7248\u4E0D\u652F\u6301\u52A8\u753B\u8D34\u56FE: " + texture.name);
+          var canvas = texture.canvas;
+          if (!canvas || !texture.ctx || !canvas.width || !canvas.height) {
+            throw new Error("\u6E90\u6D82\u88C5\u753B\u5E03\u5C1A\u672A\u52A0\u8F7D: " + (texture.name || "?"));
+          }
+          var image = texture.ctx.getImageData(0, 0, canvas.width, canvas.height);
+          return {
+            uuid: texture.uuid,
+            name: texture.name,
+            folder: texture.folder || "",
+            width: canvas.width,
+            height: canvas.height,
+            data: image.data.slice()
+          };
+        });
+      }
+      function collectSelectedSources(primaryTexture, candidates, formData) {
+        if (!primaryTexture) throw new Error("\u5F53\u524D\u6A21\u578B\u6CA1\u6709\u7ED1\u5B9A\u5230 Cube \u9762\u7684\u8D34\u56FE\uFF0C\u65E0\u6CD5\u786E\u5B9A\u8868\u9762\u91C7\u6837\u6765\u6E90");
+        var sources = [primaryTexture];
+        candidates.forEach(function(texture, index) {
+          if (formData["source_" + index]) sources.push(texture);
+        });
+        return sources;
+      }
+      function collectFormValues(formData, primaryTexture, candidates, materialNames) {
+        var sources = collectSelectedSources(primaryTexture, candidates, formData);
+        var excludedMaterials = [];
+        materialNames.forEach(function(name, index) {
+          if (formData["exclude_material_" + index]) excludedMaterials.push(name);
+        });
+        var settings2 = {
+          seed: String(formData.seed == null ? "0" : formData.seed).trim() || "0",
+          weatheringStrength: Math.max(0, Math.min(100, Number(formData.weatheringStrength) || 0)) / 100,
+          paintLossStrength: Math.max(0, Math.min(100, Number(formData.paintLossStrength) || 0)) / 100,
+          corrosionStrength: Math.max(0, Math.min(100, Number(formData.corrosionStrength) || 0)) / 100
+        };
+        return { sources, excludedMaterials, settings: settings2 };
+      }
+      function progressDialog() {
+        var status = document.createElement("div");
+        status.style.minWidth = "320px";
+        status.style.padding = "8px 2px";
+        status.textContent = "\u6B63\u5728\u8BA1\u7B97\u6A21\u578B\u8868\u9762\u635F\u4F24\u573A\u2026";
+        var dialog = new Dialog({
+          id: "mm_aging_texture_progress",
+          title: "\u6B63\u5728\u751F\u6210\u505A\u65E7\u8D34\u56FE",
+          lines: [status],
+          buttons: ["\u751F\u6210\u4E2D\u2026"],
+          progress_bar: { progress: 0 },
+          onButton: function() {
+            return false;
+          }
+        });
+        dialog.show();
+        return {
+          dialog,
+          setProgress: function(progress, sourceName, stage) {
+            if (dialog.progress_bar) dialog.progress_bar.setProgress(progress);
+            status.textContent = (sourceName || "") + " \xB7 \u9636\u6BB5 " + stage + "/16";
+          }
+        };
+      }
+      function renderVehiclePreviews(results, surface) {
+        var referenceIds = {};
+        (surface.referenceTextureIds || []).forEach(function(uuid) {
+          referenceIds[uuid] = true;
+        });
+        var projectTextures = Project && Project !== 0 && Array.isArray(Project.textures) ? Project.textures : [];
+        var overlays = results.filter(function(result) {
+          return !!referenceIds[result.sourceUuid];
+        }).map(function(result) {
+          var texture = projectTextures.find(function(item) {
+            return item && item.uuid === result.sourceUuid;
+          });
+          if (!texture) throw new Error("\u6A21\u578B\u9884\u89C8\u627E\u4E0D\u5230\u6E90\u6D82\u88C5: " + (result.sourceName || result.sourceUuid));
+          return { result, texture };
+        });
+        if (!overlays.length) throw new Error("\u5F53\u524D\u6A21\u578B\u6CA1\u6709\u7ED1\u5B9A\u6240\u9009\u7684\u6E90\u6D82\u88C5");
+        return PREVIEW_STAGES.map(function(stageNumber) {
+          var stageOverlays = overlays.map(function(entry) {
+            var stage = entry.result.stages[stageNumber - 1];
+            return {
+              texture: entry.texture,
+              data: stage.data,
+              width: entry.result.width,
+              height: entry.result.height
+            };
+          });
+          return {
+            stage: stageNumber,
+            dataUrl: texturePreview.withOverlayLayers(stageOverlays, function() {
+              return iconGenerator.renderProjectScreenshot({ outputSize: 512 });
+            })
+          };
+        });
+      }
+      function buildPreviewElement(results, surface, modifiedCount, modelPreviews, modelPreviewError) {
+        var root = document.createElement("div");
+        root.style.maxHeight = "62vh";
+        root.style.minWidth = "660px";
+        root.style.overflow = "auto";
+        root.style.padding = "4px";
+        var summary = document.createElement("div");
+        summary.style.marginBottom = "10px";
+        summary.style.fontWeight = "600";
+        summary.textContent = surface.faceCount + " \u4E2A Cube \u9762 \xB7 " + surface.mappedTexels + " \u4E2A UV \u50CF\u7D20 \xB7 Blockbench \u6807\u79F0 " + surface.textureResolutionScale.toFixed(0) + "x \xB7 \u9762\u7EA7\u5B9E\u6D4B\u4E2D\u4F4D " + surface.medianPixelDensity.toFixed(2) + " px/\u6A21\u578B\u5355\u4F4D \xB7 " + results.length + " \u5F20\u6D82\u88C5 \xB7 \u6BCF\u5F20 16 \u9636\u6BB5";
+        root.appendChild(summary);
+        var previewHeading = document.createElement("div");
+        previewHeading.style.marginBottom = "6px";
+        previewHeading.style.fontWeight = "600";
+        previewHeading.textContent = "\u6A21\u578B\u6E32\u67D3\u9884\u89C8 \xB7 \u5F53\u524D\u6A21\u578B\u5DF2\u7ED1\u5B9A\u7684\u6E90\u6D82\u88C5";
+        root.appendChild(previewHeading);
+        if (modelPreviewError) {
+          var modelWarning = document.createElement("div");
+          modelWarning.style.color = "var(--color-warning, #e0b14d)";
+          modelWarning.style.marginBottom = "10px";
+          modelWarning.textContent = "\u65E0\u6CD5\u751F\u6210\u8F7D\u5177\u622A\u56FE\uFF1A" + modelPreviewError;
+          root.appendChild(modelWarning);
+        } else {
+          var modelGrid = document.createElement("div");
+          modelGrid.style.display = "grid";
+          modelGrid.style.gridTemplateColumns = "repeat(3, minmax(0, 1fr))";
+          modelGrid.style.gap = "10px";
+          modelGrid.style.marginBottom = "12px";
+          modelPreviews.forEach(function(preview) {
+            var item = document.createElement("div");
+            item.style.minWidth = "0";
+            var label = document.createElement("div");
+            label.style.marginBottom = "4px";
+            label.textContent = "\u9636\u6BB5 " + preview.stage;
+            var image = document.createElement("img");
+            image.src = preview.dataUrl;
+            image.alt = "\u8F7D\u5177\u505A\u65E7\u9636\u6BB5 " + preview.stage;
+            image.width = 176;
+            image.height = 176;
+            image.style.width = "100%";
+            image.style.height = "auto";
+            image.style.aspectRatio = "1";
+            image.style.objectFit = "contain";
+            image.style.background = "repeating-conic-gradient(#777 0% 25%, transparent 0% 50%) 50% / 12px 12px";
+            item.appendChild(label);
+            item.appendChild(image);
+            modelGrid.appendChild(item);
+          });
+          root.appendChild(modelGrid);
+        }
+        var previewNote = document.createElement("div");
+        previewNote.style.marginBottom = "10px";
+        previewNote.style.color = "var(--color-subtle, #aaa)";
+        var referenceIds = {};
+        (surface.referenceTextureIds || []).forEach(function(uuid) {
+          referenceIds[uuid] = true;
+        });
+        var boundSourceCount = results.filter(function(result) {
+          return !!referenceIds[result.sourceUuid];
+        }).length;
+        previewNote.textContent = boundSourceCount < results.length ? "\u622A\u56FE\u663E\u793A\u5F53\u524D\u6A21\u578B\u4E2D\u5DF2\u7ED1\u5B9A\u7684 " + boundSourceCount + " \u5F20\u6240\u9009\u6E90\u6D82\u88C5\uFF1B\u672A\u7ED1\u5B9A\u7684\u66FF\u6362\u6D82\u88C5\u4ECD\u4F1A\u751F\u6210\u8D34\u56FE\u3002" : "\u622A\u56FE\u4F7F\u7528\u7B49\u8DDD\u89C6\u89D2\uFF1B\u505A\u65E7\u6548\u679C\u901A\u8FC7 Blockbench \u539F\u751F\u8D34\u56FE\u56FE\u5C42\u4E34\u65F6\u53E0\u52A0\uFF0C\u6A21\u578B UV \u4E0E\u6E90\u8D34\u56FE\u7ED1\u5B9A\u4FDD\u6301\u4E0D\u53D8\u3002";
+        root.appendChild(previewNote);
+        if (surface.overlapTexels) {
+          var overlapWarning = document.createElement("div");
+          overlapWarning.style.color = "var(--color-warning, #e0b14d)";
+          overlapWarning.style.marginBottom = "10px";
+          overlapWarning.textContent = "\u68C0\u6D4B\u5230 " + surface.overlapTexels + " \u4E2A\u8D34\u56FE\u50CF\u7D20\u4F4D\u7F6E\u5728\u540C\u4E00\u6D82\u88C5\u5185\u88AB\u591A\u4E2A Cube \u9762\u5171\u7528\u3002\u53C2\u4E0E\u751F\u6210\u7684\u9762\u6309\u91C7\u6837\u987A\u5E8F\u540E\u5199\u8986\u76D6\u5148\u5199\uFF1B\u5171\u7528\u9762\u7684\u6700\u7EC8\u8D34\u56FE\u50CF\u7D20\u76F8\u540C\uFF0C\u6750\u8D28\u6392\u9664\u4E5F\u65E0\u6CD5\u5C06\u5171\u4EAB\u50CF\u7D20\u62C6\u5F00\u3002";
+          root.appendChild(overlapWarning);
+        }
+        if (modifiedCount) {
+          var warning = document.createElement("div");
+          warning.style.color = "var(--color-error, #ef7777)";
+          warning.style.marginBottom = "10px";
+          warning.textContent = "\u68C0\u6D4B\u5230 " + modifiedCount + " \u5F20\u5DF2\u7F16\u8F91\u7684\u751F\u6210\u8D34\u56FE\uFF1B\u786E\u8BA4\u540E\u4F1A\u4EE5\u672C\u6B21\u751F\u6210\u7ED3\u679C\u8986\u76D6\u8FD9\u4E9B\u624B\u7ED8\u4FEE\u6539\u3002";
+          root.appendChild(warning);
+        }
+        results.forEach(function(result) {
+          var section = document.createElement("section");
+          section.style.padding = "6px 0";
+          section.style.borderTop = "1px solid var(--color-border, #555)";
+          var title = document.createElement("div");
+          title.style.fontWeight = "600";
+          title.textContent = result.sourceName + " \xB7 " + result.width + "\xD7" + result.height;
+          section.appendChild(title);
+          var coverage = document.createElement("div");
+          coverage.style.color = "var(--color-subtle, #aaa)";
+          coverage.textContent = "\u6700\u7EC8\u9636\u6BB5\u8986\u76D6 " + result.stages[15].coveredPixels + " \u4E2A\u50CF\u7D20";
+          section.appendChild(coverage);
+          root.appendChild(section);
+        });
+        return root;
+      }
+      function showPreviewDialog(results, settings2, surface, analysis, modelPreviews, modelPreviewError) {
+        var root = buildPreviewElement(results, surface, analysis.modified.length, modelPreviews, modelPreviewError);
+        var existingCount = analysis.plans.filter(function(plan) {
+          return !!plan.existing;
+        }).length;
+        var actionLabel = analysis.modified.length ? "\u8986\u76D6\u624B\u7ED8\u4FEE\u6539\u5E76\u66F4\u65B0" : existingCount ? "\u66F4\u65B0\u751F\u6210\u8D34\u56FE" : "\u6DFB\u52A0\u5230\u8D34\u56FE\u5217\u8868";
+        var dialog = new Dialog({
+          id: "mm_aging_texture_preview",
+          title: "\u505A\u65E7\u8D34\u56FE\u9884\u89C8",
+          width: 760,
+          lines: [root],
+          buttons: [actionLabel, "\u53D6\u6D88"],
+          onButton: function(button) {
+            if (button !== 0) return;
+            try {
+              var result = projectService.commitGeneratedTextures(results, {
+                allowOverwriteModified: analysis.modified.length > 0,
+                settings: settings2
+              });
+              dialog.hide();
+              showToast2("\u505A\u65E7\u8D34\u56FE\u5DF2\u52A0\u5165\u7EB9\u7406\u5217\u8868\uFF1A\u65B0\u589E " + result.created + "\uFF0C\u66F4\u65B0 " + result.updated + " \u5F20\u3002", "positive", 6e3);
+            } catch (e) {
+              log2.error("\u63D0\u4EA4\u505A\u65E7\u8D34\u56FE\u5931\u8D25", e);
+              showToast2("\u52A0\u5165\u7EB9\u7406\u5217\u8868\u5931\u8D25: " + (e && e.message ? e.message : String(e)), "error", 7e3);
+            }
+          }
+        });
+        dialog.show();
+      }
+      function beginGeneration(formData, formSpec) {
+        var input = collectFormValues(formData, formSpec.primaryTexture, formSpec.candidates, formSpec.materialNames);
+        if (!input.settings.weatheringStrength && !input.settings.paintLossStrength && !input.settings.corrosionStrength) {
+          throw new Error("\u81F3\u5C11\u5C06\u4E00\u9879\u505A\u65E7\u5F3A\u5EA6\u8BBE\u4E3A\u5927\u4E8E 0");
+        }
+        var sources = readSourcePixels(input.sources);
+        var first = sources[0];
+        var estimatedBytes = first.width * first.height * 4 * generator.STAGE_COUNT * sources.length;
+        if (estimatedBytes > MAX_OUTPUT_BYTES) {
+          throw new Error("\u672C\u6B21\u9636\u6BB5\u8D34\u56FE\u9884\u8BA1\u5360\u7528 " + Math.ceil(estimatedBytes / 1048576) + " MiB\uFF0C\u8D85\u8FC7\u9996\u7248 " + Math.round(MAX_OUTPUT_BYTES / 1048576) + " MiB \u5185\u5B58\u4E0A\u9650\u3002\u8BF7\u964D\u4F4E\u6E90\u56FE\u5C3A\u5BF8\u6216\u51CF\u5C11\u6D82\u88C5\u6570\u91CF\u3002");
+        }
+        var surface = sampler.buildSurfaceMap(input.sources, input.excludedMaterials);
+        var analysis = projectService.analyzeTargets(input.sources);
+        if (analysis.conflicts.length) throw new Error(analysis.conflicts.join("\n"));
+        var progress = progressDialog();
+        generator.generateAgingStagesAsync(sources, surface, input.settings, progress.setProgress).then(function(results) {
+          progress.dialog.hide();
+          var modelPreviews = [];
+          var modelPreviewError = "";
+          try {
+            modelPreviews = renderVehiclePreviews(results, surface);
+          } catch (e) {
+            modelPreviewError = e && e.message ? e.message : String(e);
+            log2.warn("\u8F7D\u5177\u505A\u65E7\u9884\u89C8\u622A\u56FE\u5931\u8D25", e);
+          }
+          showPreviewDialog(results, input.settings, surface, analysis, modelPreviews, modelPreviewError);
+        }).catch(function(e) {
+          progress.dialog.hide();
+          log2.error("\u751F\u6210\u505A\u65E7\u8D34\u56FE\u5931\u8D25", e);
+          showToast2("\u751F\u6210\u5931\u8D25: " + (e && e.message ? e.message : String(e)), "error", 7e3);
+        });
+      }
+      function showAgingTextureDialog() {
+        if (!Project || Project === 0) {
+          showToast2("\u8BF7\u5148\u6253\u5F00 Blockbench \u6A21\u578B\u9879\u76EE", "warning");
+          return;
+        }
+        if (typeof Cube === "undefined" || !Cube.all || Cube.all.length === 0) {
+          showToast2("\u5F53\u524D\u6A21\u578B\u6CA1\u6709\u53EF\u91C7\u6837\u7684 Cube \u51E0\u4F55", "warning");
+          return;
+        }
+        var options = sourceTextureOptions();
+        if (options.error) {
+          showToast2(options.error, "warning");
+          return;
+        }
+        var formSpec = buildSettingsForm(options);
+        try {
+          new Dialog({
+            id: "mm_aging_texture_settings",
+            title: "\u751F\u6210\u505A\u65E7\u8D34\u56FE",
+            width: 720,
+            form: formSpec.form,
+            onConfirm: function(formData) {
+              try {
+                beginGeneration(formData, formSpec);
+              } catch (e) {
+                showToast2(e && e.message ? e.message : String(e), "error", 7e3);
+                return false;
+              }
+            }
+          }).show();
+        } catch (e) {
+          log2.error("\u6253\u5F00\u505A\u65E7\u8D34\u56FE\u5BF9\u8BDD\u6846\u5931\u8D25", e);
+          showToast2("\u65E0\u6CD5\u6253\u5F00\u505A\u65E7\u8D34\u56FE\u5BF9\u8BDD\u6846: " + (e && e.message ? e.message : String(e)), "error");
+        }
+      }
+      function showExportAgingTexturesDialog() {
+        if (!Project || Project === 0) {
+          showToast2("\u8BF7\u5148\u6253\u5F00 Blockbench \u6A21\u578B\u9879\u76EE", "warning");
+          return;
+        }
+        var sources;
+        try {
+          sources = projectService.collectGeneratedSources();
+        } catch (e) {
+          showToast2(e && e.message ? e.message : String(e), "warning");
+          return;
+        }
+        if (!sources.length) {
+          showToast2("\u5F53\u524D\u9879\u76EE\u8FD8\u6CA1\u6709\u751F\u6210\u505A\u65E7\u9636\u6BB5\u8D34\u56FE", "warning");
+          return;
+        }
+        var config = getConfig();
+        var startPath = config && config.contentPackPath && config.namespace ? path.join(config.contentPackPath, config.namespace, "textures") : void 0;
+        var directory = Blockbench.pickDirectory({
+          title: "\u9009\u62E9 Machine-Max \u9636\u6BB5 PNG \u8F93\u51FA\u76EE\u5F55",
+          startpath: startPath,
+          resource_id: "mm_aging_texture_export"
+        });
+        if (!directory) return;
+        var plan;
+        try {
+          plan = textureExport.planExport(directory, sources);
+        } catch (e) {
+          log2.warn("\u9636\u6BB5\u8D34\u56FE\u5BFC\u51FA\u9884\u68C0\u5931\u8D25", e);
+          showToast2("\u5BFC\u51FA\u9884\u68C0\u5931\u8D25: " + (e && e.message ? e.message : String(e)), "error", 7e3);
+          return;
+        }
+        if (!plan.files.length) {
+          showToast2("\u6CA1\u6709\u53EF\u5BFC\u51FA\u7684\u9636\u6BB5\u8D34\u56FE", "warning");
+          return;
+        }
+        var summary = document.createElement("div");
+        summary.style.minWidth = "340px";
+        summary.style.padding = "6px 2px";
+        summary.textContent = "\u5BFC\u51FA " + plan.files.length + " \u5F20\u5F53\u524D\u753B\u5E03 PNG \u5230 " + plan.root + (plan.overwriteCount ? "\uFF1B\u5C06\u8986\u76D6 " + plan.overwriteCount + " \u4E2A\u5DF2\u6709\u6587\u4EF6\u3002" : "\u3002");
+        var dialog = new Dialog({
+          id: "mm_aging_texture_export_confirm",
+          title: "\u5BFC\u51FA\u505A\u65E7\u9636\u6BB5\u8D34\u56FE",
+          lines: [summary],
+          buttons: [plan.overwriteCount ? "\u786E\u8BA4\u8986\u76D6\u5E76\u5BFC\u51FA" : "\u5BFC\u51FA PNG", "\u53D6\u6D88"],
+          onButton: function(button) {
+            if (button !== 0) return;
+            try {
+              var written = textureExport.writePlan(plan);
+              dialog.hide();
+              showToast2("\u5DF2\u5BFC\u51FA " + written.length + " \u5F20\u505A\u65E7\u9636\u6BB5 PNG\u3002", "positive", 5e3);
+            } catch (e) {
+              log2.error("\u5199\u5165\u505A\u65E7\u9636\u6BB5 PNG \u5931\u8D25", e);
+              showToast2("\u5BFC\u51FA\u5931\u8D25: " + (e && e.message ? e.message : String(e)), "error", 7e3);
+            }
+          }
+        });
+        dialog.show();
+      }
+      module.exports = {
+        showAgingTextureDialog,
+        showExportAgingTexturesDialog,
+        _internals: {
+          resolveSourceTextures,
+          collectSelectedSources
+        }
       };
     }
   });
@@ -31453,6 +33155,22 @@
                 return;
               }
               require_icon_generator_dialog().showIconGeneratorDialog(config);
+            }
+          },
+          {
+            name: "\u751F\u6210\u505A\u65E7\u8D34\u56FE\u2026",
+            icon: "fa-adjust",
+            id: "mm_menu_generate_aging_textures",
+            click: function() {
+              require_aging_texture_dialog().showAgingTextureDialog();
+            }
+          },
+          {
+            name: "\u5BFC\u51FA\u505A\u65E7\u9636\u6BB5 PNG\u2026",
+            icon: "fa-file-export",
+            id: "mm_menu_export_aging_textures",
+            click: function() {
+              require_aging_texture_dialog().showExportAgingTexturesDialog();
             }
           },
           "_",
@@ -40223,7 +41941,9 @@
       });
       console.log("[MM][Plugin] \u9636\u6BB51: registerProperty");
       registerProperty();
-      console.log("[MM][Plugin] \u9636\u6BB51a: installDocPorts");
+      console.log("[MM][Plugin] \u9636\u6BB51a: registerAgingTextureProperty");
+      require_aging_texture_project().registerProjectProperty();
+      console.log("[MM][Plugin] \u9636\u6BB51b: installDocPorts");
       docPorts.install({
         markers: {
           set: function(config, partId, variantName, uuid, type, configRef) {
@@ -40245,7 +41965,7 @@
           }
         }
       });
-      console.log("[MM][Plugin] \u9636\u6BB51b: registerUndoBridge");
+      console.log("[MM][Plugin] \u9636\u6BB51c: registerUndoBridge");
       registerUndoBridge();
       console.log("[MM][Plugin] \u9636\u6BB52: registerMode");
       registerMode();
@@ -40278,6 +41998,7 @@
         log.warn("MCP \u5DE5\u5177\u6CE8\u9500\u5931\u8D25\uFF08\u5FFD\u7565\uFF09", e && e.message);
       }
       unregisterUndoBridge();
+      require_aging_texture_project().unregisterUndoHooks();
       unregisterActions();
       unregisterValidation();
       unregisterDragImport();

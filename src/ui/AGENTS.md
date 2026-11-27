@@ -25,6 +25,7 @@ src/ui/
 │   └── export_dialog.js    # showExportDialog / showPackSettingsDialog
 ├── dialogs/                # 对话框子组件（由 menu.js 调用）
 │   ├── icon_generator_dialog.js # 生成图标：设置 → 预览 → 写入
+│   ├── aging_texture_dialog.js # 多源涂装做旧生成：三强度 / seed / 载具截图预览 / 加入纹理列表 / 导出 PNG
 │   ├── pack_setup_dialog.js    # 内容包设置向导主入口（转发拆分模块）
 │   ├── pack_create_dialog.js   # 创建新内容包
 │   ├── pack_open_dialog.js     # 打开已有内容包（+ 按 meta.dependencies 静默解析依赖）
@@ -63,6 +64,7 @@ src/ui/
 | 打开已有内容包 | `dialogs/pack_open_dialog.js` | 调 `pack_common.applyPackPath(strict:true)`：校验 meta → 按 `meta.dependencies` 在包父目录解析依赖 → 路径 + 依赖一次写入；未解析到的 id 弹 warning toast 让用户手动选 |
 | 新建零件 / 项目管理对话框 | `dialogs/part_dialogs.js` | 工具栏·面板·右键菜单共用；新建零件走 `ops.createPart`，项目管理改路径走 `pack_common.applyPackPath(strict:false)`（同样解析依赖） |
 | 生成图标 | `dialogs/icon_generator_dialog.js` | 设置 → 预览 → 写入；预览只渲染，写入后调 `ops.setPartIcons` |
+| 生成做旧贴图 | `dialogs/aging_texture_dialog.js` | 第一张源涂装从 Cube 面绑定自动识别；列表选中项只有在已绑定时才优先，无需额外点选。对话框内只勾选追加替换涂装。Cube 表面采样后生成 16 阶段；通过临时原生贴图层和图标离屏渲染预览当前模型，不依赖零件定义；确认后加入普通可编辑 Texture，不自动绑定 Cube；独立菜单命令从当前画布导出 PNG |
 | 定义查看对话框 | `components/definition_viewer.js` | `showDefinitionViewer()` — 5 个"查看定义"入口共用；列表 + 来源徽标 + 只读标记 + 统计条 |
 | 信号目标编辑器 | `components/SignalTargetEditor.vue.js` | SubsystemPanel / ConnectorPanel / InteractBoxPanel 复用；频道增删改、目标过滤去重。候选来自 `utils/signal_target_options.buildSignalTargetOptions(subParts, ns, currentSpKey)`，作用域是**整个变体**（跨子零件候选的 label 追加 ` · <子零件短名>`），交互区不进候选（只发不收）。`power_output` / `power_outputs` 的候选走同文件的 `buildPowerTargetOptions`（只含当前子零件、无 `local`/`global`），由 `SubsystemPanel` 的 `powerTargetOptions` prop 传入 |
 | 终端字段校验标注 | `components/field_issues.js` | App 按 `byItem` / `bySubPart` / `byPartVariant` 切片传 `issue-list`；面板用 `fieldClass(field)` 标红，不显示原因文案 |

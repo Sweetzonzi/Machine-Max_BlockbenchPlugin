@@ -64,6 +64,22 @@ function registerMachineMaxMenu() {
                 require('./dialogs/icon_generator_dialog.js').showIconGeneratorDialog(config);
             },
         },
+        {
+            name: '生成做旧贴图…',
+            icon: 'fa-adjust',
+            id: 'mm_menu_generate_aging_textures',
+            click: function () {
+                require('./dialogs/aging_texture_dialog.js').showAgingTextureDialog();
+            },
+        },
+        {
+            name: '导出做旧阶段 PNG…',
+            icon: 'fa-file-export',
+            id: 'mm_menu_export_aging_textures',
+            click: function () {
+                require('./dialogs/aging_texture_dialog.js').showExportAgingTexturesDialog();
+            },
+        },
 
         '_',
 

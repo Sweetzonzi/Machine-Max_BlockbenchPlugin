@@ -42,7 +42,10 @@ Plugin.register('machine_max_bb_plugin', {
         console.log('[MM][Plugin] 阶段1: registerProperty');
         registerProperty();
 
-        console.log('[MM][Plugin] 阶段1a: installDocPorts');
+        console.log('[MM][Plugin] 阶段1a: registerAgingTextureProperty');
+        require('./services/aging_texture_project.js').registerProjectProperty();
+
+        console.log('[MM][Plugin] 阶段1b: installDocPorts');
         // doc/ops 的外部能力端口必须在面板/工具栏之前就绪（docs/13 §7.1）
         docPorts.install({
             markers: {
@@ -70,7 +73,7 @@ Plugin.register('machine_max_bb_plugin', {
             },
         });
 
-        console.log('[MM][Plugin] 阶段1b: registerUndoBridge');
+        console.log('[MM][Plugin] 阶段1c: registerUndoBridge');
         // 接入 Blockbench 原生撤销：让配置变更进入 Undo.history（docs/11）
         registerUndoBridge();
 
@@ -114,6 +117,7 @@ Plugin.register('machine_max_bb_plugin', {
             log.warn('MCP 工具注销失败（忽略）', e && e.message);
         }
         unregisterUndoBridge();
+        require('./services/aging_texture_project.js').unregisterUndoHooks();
         unregisterActions();
         unregisterValidation();
         unregisterDragImport();
