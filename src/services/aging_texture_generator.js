@@ -7,6 +7,8 @@ var RUST_ONSET = 0;
 var RUST_MATURATION_DURATION = 3 / STAGE_COUNT;
 var PAINT_NUCLEATION_HAZARD = 0.3;
 var CORROSION_NUCLEATION_HAZARD = 0.28;
+var CORROSION_EDGE_SCORE_WEIGHT = 0.18;
+var CORROSION_EDGE_SUSCEPTIBILITY_WEIGHT = 0.35;
 
 function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
@@ -240,8 +242,9 @@ function makeCorrosionSeeds(fields, paintLossArrival, paintLossStrength, corrosi
     if (!(corrosionStrength > 0)) return seeds;
     for (var node = 0; node < seeds.length; node++) {
         var score = fields.corrosion[node] * 0.65 + fields.chips[node] * 0.25
-            + fields.edge[node] * 0.1 + (fields.texelGrain[node] - 0.5) * 0.06;
-        var susceptibility = clamp(0.3 + score * 1.1 + fields.edge[node] * 0.25, 0.1, 1.8);
+            + fields.edge[node] * CORROSION_EDGE_SCORE_WEIGHT + (fields.texelGrain[node] - 0.5) * 0.06;
+        var susceptibility = clamp(0.3 + score * 1.1
+            + fields.edge[node] * CORROSION_EDGE_SUSCEPTIBILITY_WEIGHT, 0.1, 1.8);
         var hazard = CORROSION_NUCLEATION_HAZARD * Math.pow(corrosionStrength, 3.2) * susceptibility
             * (fields.areaRatio ? fields.areaRatio[node] : 1);
         var independentTime = exponentialEventTime(

@@ -6,13 +6,13 @@ var projectService = require('../../services/aging_texture_project.js');
 var textureExport = require('../../services/aging_texture_export.js');
 var texturePreview = require('../../services/aging_texture_preview.js');
 var iconGenerator = require('../../services/icon_generator.js');
+var { buildStageViewer } = require('../components/aging_stage_viewer.js');
 var { getConfig } = require('../../utils/persistence.js');
 var { showToast } = require('../../utils/notify.js');
 var { createLogger } = require('../../utils/logger.js');
 var path = require('path');
 
 var log = createLogger('AgingTextureDialog');
-var PREVIEW_STAGES = [1, 4, 8, 12, 16];
 var MAX_OUTPUT_BYTES = 192 * 1024 * 1024;
 
 function generatedTextureIds() {
@@ -181,11 +181,7 @@ function progressDialog() {
         lines: [status],
         buttons: ['取消'],
         progress_bar: { progress: 0 },
-        onButton: function () {
-            cancelled = true;
-            dialog.hide();
-            return false;
-        },
+        onCancel: function () { cancelled = true; },
     });
     dialog.show();
     return {
@@ -200,10 +196,10 @@ function progressDialog() {
     };
 }
 
-function renderVehiclePreviews(results, surface) {
+async function renderVehiclePreviews(results, surface, project, shouldStop, onProgress) {
     var referenceIds = {};
     (surface.referenceTextureIds || []).forEach(function (uuid) { referenceIds[uuid] = true; });
-    var projectTextures = (Project && Project !== 0 && Array.isArray(Project.textures)) ? Project.textures : [];
+    var projectTextures = project.textures || [];
     var overlays = results.filter(function (result) { return !!referenceIds[result.sourceUuid]; }).map(function (result) {
         var texture = projectTextures.find(function (item) { return item && item.uuid === result.sourceUuid; });
         if (!texture) throw new Error('模型预览找不到源涂装: ' + (result.sourceName || result.sourceUuid));
@@ -211,29 +207,35 @@ function renderVehiclePreviews(results, surface) {
     });
     if (!overlays.length) throw new Error('当前模型没有绑定所选的源涂装');
 
-    return PREVIEW_STAGES.map(function (stageNumber) {
-        var stageOverlays = overlays.map(function (entry) {
-            var stage = entry.result.stages[stageNumber - 1];
-            return {
-                texture: entry.texture,
-                data: stage.data,
-                width: entry.result.width,
-                height: entry.result.height,
-            };
-        });
-        return {
-            stage: stageNumber,
-            dataUrl: texturePreview.withOverlayLayers(stageOverlays, function () {
-                return iconGenerator.renderProjectScreenshot({ outputSize: 512 });
-            }),
-        };
-    });
+    function capture() { return iconGenerator.renderProjectScreenshot({ outputSize: 512 }); }
+
+    var frames = [];
+    var total = generator.STAGE_COUNT + 1;
+    for (var stageNumber = 0; stageNumber < total; stageNumber++) {
+        // Yield only between frames: the temporary layer and scene must be restored synchronously.
+        await new Promise(function (resolve) { setTimeout(resolve, 0); });
+        if (shouldStop()) return null;
+        if (stageNumber === 0) {
+            frames.push(capture());
+        } else {
+            var stageOverlays = overlays.map(function (entry) {
+                return {
+                    texture: entry.texture,
+                    data: entry.result.stages[stageNumber - 1].data,
+                    width: entry.result.width,
+                    height: entry.result.height,
+                };
+            });
+            frames.push(texturePreview.withOverlayLayers(stageOverlays, capture));
+        }
+        onProgress(frames.length, total);
+    }
+    return frames;
 }
 
 function buildPreviewElement(results, surface, modifiedCount, modelPreviews, modelPreviewError) {
     var root = document.createElement('div');
-    root.style.maxHeight = '62vh';
-    root.style.minWidth = '660px';
+    root.style.maxHeight = '68vh';
     root.style.overflow = 'auto';
     root.style.padding = '4px';
 
@@ -245,6 +247,14 @@ function buildPreviewElement(results, surface, modifiedCount, modelPreviews, mod
         + surface.medianPixelDensity.toFixed(2) + ' px/模型单位 · '
         + results.length + ' 张涂装 · 每张 16 阶段';
     root.appendChild(summary);
+
+    if (modifiedCount) {
+        var warning = document.createElement('div');
+        warning.style.color = 'var(--color-error, #ef7777)';
+        warning.style.marginBottom = '10px';
+        warning.textContent = '检测到 ' + modifiedCount + ' 张已编辑的生成贴图；确认后会以本次生成结果覆盖这些手绘修改。';
+        root.appendChild(warning);
+    }
 
     var previewHeading = document.createElement('div');
     previewHeading.style.marginBottom = '6px';
@@ -259,32 +269,7 @@ function buildPreviewElement(results, surface, modifiedCount, modelPreviews, mod
         modelWarning.textContent = '无法生成载具截图：' + modelPreviewError;
         root.appendChild(modelWarning);
     } else {
-        var modelGrid = document.createElement('div');
-        modelGrid.style.display = 'grid';
-        modelGrid.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
-        modelGrid.style.gap = '10px';
-        modelGrid.style.marginBottom = '12px';
-        modelPreviews.forEach(function (preview) {
-            var item = document.createElement('div');
-            item.style.minWidth = '0';
-            var label = document.createElement('div');
-            label.style.marginBottom = '4px';
-            label.textContent = '阶段 ' + preview.stage;
-            var image = document.createElement('img');
-            image.src = preview.dataUrl;
-            image.alt = '载具做旧阶段 ' + preview.stage;
-            image.width = 176;
-            image.height = 176;
-            image.style.width = '100%';
-            image.style.height = 'auto';
-            image.style.aspectRatio = '1';
-            image.style.objectFit = 'contain';
-            image.style.background = 'repeating-conic-gradient(#777 0% 25%, transparent 0% 50%) 50% / 12px 12px';
-            item.appendChild(label);
-            item.appendChild(image);
-            modelGrid.appendChild(item);
-        });
-        root.appendChild(modelGrid);
+        root.appendChild(buildStageViewer(modelPreviews));
     }
 
     var previewNote = document.createElement('div');
@@ -323,14 +308,6 @@ function buildPreviewElement(results, surface, modifiedCount, modelPreviews, mod
         root.appendChild(overlapWarning);
     }
 
-    if (modifiedCount) {
-        var warning = document.createElement('div');
-        warning.style.color = 'var(--color-error, #ef7777)';
-        warning.style.marginBottom = '10px';
-        warning.textContent = '检测到 ' + modifiedCount + ' 张已编辑的生成贴图；确认后会以本次生成结果覆盖这些手绘修改。';
-        root.appendChild(warning);
-    }
-
     results.forEach(function (result) {
         var section = document.createElement('section');
         section.style.padding = '6px 0';
@@ -348,7 +325,7 @@ function buildPreviewElement(results, surface, modifiedCount, modelPreviews, mod
     return root;
 }
 
-function showPreviewDialog(results, settings, surface, analysis, modelPreviews, modelPreviewError) {
+function showPreviewDialog(results, settings, surface, analysis, modelPreviews, modelPreviewError, project) {
     var root = buildPreviewElement(results, surface, analysis.modified.length, modelPreviews, modelPreviewError);
     var existingCount = analysis.plans.filter(function (plan) { return !!plan.existing; }).length;
     var actionLabel = analysis.modified.length
@@ -357,21 +334,25 @@ function showPreviewDialog(results, settings, surface, analysis, modelPreviews, 
     var dialog = new Dialog({
         id: 'mm_aging_texture_preview',
         title: '做旧贴图预览',
-        width: 760,
+        width: 880,
         lines: [root],
         buttons: [actionLabel, '取消'],
         onButton: function (button) {
             if (button !== 0) return;
+            if (Project !== project) {
+                showToast('当前项目已切换，未写入做旧贴图。', 'warning');
+                return;
+            }
             try {
                 var result = projectService.commitGeneratedTextures(results, {
                     allowOverwriteModified: analysis.modified.length > 0,
                     settings: settings,
                 });
-                dialog.hide();
                 showToast('做旧贴图已加入纹理列表：新增 ' + result.created + '，更新 ' + result.updated + ' 张。', 'positive', 6000);
             } catch (e) {
                 log.error('提交做旧贴图失败', e);
                 showToast('加入纹理列表失败: ' + (e && e.message ? e.message : String(e)), 'error', 7000);
+                return false;
             }
         },
     });
@@ -379,6 +360,7 @@ function showPreviewDialog(results, settings, surface, analysis, modelPreviews, 
 }
 
 function beginGeneration(formData, formSpec) {
+    var project = Project;
     var input = collectFormValues(formData, formSpec.primaryTexture, formSpec.candidates, formSpec.materialNames);
     if (!input.settings.weatheringStrength && !input.settings.paintLossStrength && !input.settings.corrosionStrength) {
         throw new Error('至少将一项做旧强度设为大于 0');
@@ -398,23 +380,43 @@ function beginGeneration(formData, formSpec) {
     if (analysis.conflicts.length) throw new Error(analysis.conflicts.join('\n'));
 
     var progress = progressDialog();
-    var generationSettings = Object.assign({}, input.settings, { shouldCancel: progress.isCancelled });
-    generator.generateAgingStagesAsync(sources, surface, generationSettings, progress.setProgress)
-        .then(function (results) {
-            progress.dialog.hide();
+    var stopped = false;
+    function shouldStop() {
+        stopped = stopped || progress.isCancelled() || Project !== project || !progress.dialog.object.isConnected;
+        return stopped;
+    }
+    function hideProgress() {
+        if (progress.dialog.object.isConnected) progress.dialog.hide();
+    }
+    var generationSettings = Object.assign({}, input.settings, { shouldCancel: shouldStop });
+    generator.generateAgingStagesAsync(sources, surface, generationSettings, function (value, name, stage) {
+        progress.setProgress(value * 0.8, name, stage);
+    })
+        .then(async function (results) {
+            if (shouldStop()) {
+                hideProgress();
+                return;
+            }
             var modelPreviews = [];
             var modelPreviewError = '';
             try {
-                modelPreviews = renderVehiclePreviews(results, surface);
+                progress.setProgress(0.8, '正在渲染载具预览…');
+                modelPreviews = await renderVehiclePreviews(results, surface, project, shouldStop, function (done, total) {
+                    progress.setProgress(0.8 + done / total * 0.2, '正在渲染载具预览 · ' + done + '/' + total + ' 帧');
+                });
             } catch (e) {
                 modelPreviewError = e && e.message ? e.message : String(e);
                 log.warn('载具做旧预览截图失败', e);
             }
-            showPreviewDialog(results, input.settings, surface, analysis, modelPreviews, modelPreviewError);
+            var canShowPreview = !shouldStop() && modelPreviews !== null;
+            hideProgress();
+            if (!canShowPreview) return;
+            showPreviewDialog(results, input.settings, surface, analysis, modelPreviews, modelPreviewError, project);
         })
         .catch(function (e) {
-            progress.dialog.hide();
-            if (progress.isCancelled()) return;
+            if (progress.isCancelled() || Project !== project) stopped = true;
+            hideProgress();
+            if (stopped) return;
             log.error('生成做旧贴图失败', e);
             showToast('生成失败: ' + (e && e.message ? e.message : String(e)), 'error', 7000);
         });
@@ -528,5 +530,6 @@ module.exports = {
     _internals: {
         resolveSourceTextures: resolveSourceTextures,
         collectSelectedSources: collectSelectedSources,
+        renderVehiclePreviews: renderVehiclePreviews,
     },
 };

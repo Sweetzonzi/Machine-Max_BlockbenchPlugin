@@ -31036,6 +31036,8 @@
       var RUST_MATURATION_DURATION = 3 / STAGE_COUNT;
       var PAINT_NUCLEATION_HAZARD = 0.3;
       var CORROSION_NUCLEATION_HAZARD = 0.28;
+      var CORROSION_EDGE_SCORE_WEIGHT = 0.18;
+      var CORROSION_EDGE_SUSCEPTIBILITY_WEIGHT = 0.35;
       function clamp(value, min, max) {
         return Math.max(min, Math.min(max, value));
       }
@@ -31244,8 +31246,8 @@
         seeds.fill(-1);
         if (!(corrosionStrength > 0)) return seeds;
         for (var node = 0; node < seeds.length; node++) {
-          var score = fields.corrosion[node] * 0.65 + fields.chips[node] * 0.25 + fields.edge[node] * 0.1 + (fields.texelGrain[node] - 0.5) * 0.06;
-          var susceptibility = clamp(0.3 + score * 1.1 + fields.edge[node] * 0.25, 0.1, 1.8);
+          var score = fields.corrosion[node] * 0.65 + fields.chips[node] * 0.25 + fields.edge[node] * CORROSION_EDGE_SCORE_WEIGHT + (fields.texelGrain[node] - 0.5) * 0.06;
+          var susceptibility = clamp(0.3 + score * 1.1 + fields.edge[node] * CORROSION_EDGE_SUSCEPTIBILITY_WEIGHT, 0.1, 1.8);
           var hazard = CORROSION_NUCLEATION_HAZARD * Math.pow(corrosionStrength, 3.2) * susceptibility * (fields.areaRatio ? fields.areaRatio[node] : 1);
           var independentTime = exponentialEventTime(
             fields.corrosionClock ? fields.corrosionClock[node] : fields.texelGrain[node],
@@ -32199,6 +32201,141 @@
     }
   });
 
+  // src/ui/components/aging_stage_viewer.js
+  var require_aging_stage_viewer = __commonJS({
+    "src/ui/components/aging_stage_viewer.js"(exports, module) {
+      "use strict";
+      init_define_BUILTIN_CONNECTORS();
+      init_define_BUILTIN_CONTROL_GROUPS();
+      init_define_BUILTIN_LANG();
+      init_define_BUILTIN_MATERIALS();
+      init_define_BUILTIN_PACK_META();
+      init_define_BUILTIN_SUBSYSTEMS();
+      init_define_SCHEMAS();
+      var CHECKERBOARD = "repeating-conic-gradient(rgba(127,127,127,.17) 0% 25%, transparent 0% 50%)";
+      function stageLabel(stage, lastStage) {
+        return stage === 0 ? "\u539F\u59CB\u6D82\u88C5" : "\u9636\u6BB5 " + String(stage).padStart(2, "0") + " / " + lastStage;
+      }
+      function buildStageViewer(frames) {
+        var lastStage = frames.length - 1;
+        var root = document.createElement("section");
+        root.className = "mm-aging-stage-viewer";
+        root.setAttribute("aria-label", "\u8F7D\u5177\u505A\u65E7\u9636\u6BB5\u9884\u89C8");
+        var image = document.createElement("img");
+        image.className = "mm-aging-stage-image";
+        image.draggable = false;
+        Object.assign(image.style, {
+          display: "block",
+          width: "100%",
+          height: "clamp(112px, 39vh, 512px)",
+          objectFit: "contain",
+          backgroundColor: "var(--color-back, #232528)",
+          backgroundImage: CHECKERBOARD,
+          backgroundSize: "16px 16px",
+          borderRadius: "4px"
+        });
+        root.appendChild(image);
+        var timeline = document.createElement("label");
+        Object.assign(timeline.style, { display: "flex", alignItems: "center", gap: "12px", margin: "6px 0 4px" });
+        var label = document.createElement("span");
+        Object.assign(label.style, { flex: "0 0 108px", fontVariantNumeric: "tabular-nums" });
+        var slider = document.createElement("input");
+        slider.type = "range";
+        slider.min = "0";
+        slider.max = String(lastStage);
+        slider.step = "1";
+        slider.setAttribute("aria-label", "\u4FB5\u8680\u9636\u6BB5");
+        Object.assign(slider.style, { flex: "1 1 0", minWidth: "0" });
+        timeline.append(label, slider);
+        root.appendChild(timeline);
+        var strip = document.createElement("div");
+        strip.className = "mm-aging-stage-thumbnails";
+        strip.setAttribute("role", "group");
+        strip.setAttribute("aria-label", "\u9636\u6BB5\u7F29\u7565\u56FE");
+        Object.assign(strip.style, {
+          display: "flex",
+          gap: "6px",
+          position: "relative",
+          overflowX: "auto",
+          padding: "3px 2px 6px"
+        });
+        var buttons = frames.map(function(frame, stage) {
+          var button = document.createElement("button");
+          button.type = "button";
+          button.title = stageLabel(stage, lastStage);
+          button.setAttribute("aria-label", button.title);
+          button.setAttribute("aria-pressed", "false");
+          Object.assign(button.style, {
+            display: "grid",
+            justifyItems: "center",
+            flex: "0 0 68px",
+            minWidth: "0",
+            padding: "3px",
+            height: "auto",
+            border: "1px solid transparent",
+            borderRadius: "4px",
+            cursor: "pointer",
+            fontSize: "12px"
+          });
+          var thumb = document.createElement("img");
+          thumb.src = frame;
+          thumb.alt = "";
+          thumb.draggable = false;
+          thumb.width = 58;
+          thumb.height = 44;
+          Object.assign(thumb.style, {
+            objectFit: "contain",
+            backgroundImage: CHECKERBOARD,
+            backgroundSize: "16px 16px",
+            backgroundColor: "var(--color-back, #232528)"
+          });
+          var number = document.createElement("span");
+          number.textContent = stage === 0 ? "\u539F\u59CB" : String(stage).padStart(2, "0");
+          number.style.color = "var(--color-text, #eee)";
+          button.append(thumb, number);
+          button.addEventListener("click", function() {
+            selectStage(stage);
+          });
+          strip.appendChild(button);
+          return button;
+        });
+        root.appendChild(strip);
+        var active = -1;
+        function selectStage(stage) {
+          if (stage === active || !Number.isInteger(stage) || stage < 0 || stage > lastStage) return;
+          if (active !== -1) setSelected(buttons[active], false);
+          active = stage;
+          var text = stageLabel(stage, lastStage);
+          label.textContent = text;
+          slider.value = String(stage);
+          slider.setAttribute("aria-valuetext", text);
+          image.alt = "\u8F7D\u5177\u505A\u65E7\u9884\u89C8\uFF1A" + text;
+          image.src = frames[stage];
+          var button = buttons[stage];
+          setSelected(button, true);
+          var start = button.offsetLeft - 3;
+          var end = button.offsetLeft + button.offsetWidth + 3;
+          if (start < strip.scrollLeft) strip.scrollLeft = start;
+          else if (end > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = end - strip.clientWidth;
+        }
+        function setSelected(button, selected) {
+          button.setAttribute("aria-pressed", String(selected));
+          button.style.borderColor = selected ? "var(--color-accent, #529beb)" : "transparent";
+          button.style.backgroundColor = selected ? "var(--color-selected, #404850)" : "var(--color-button, #393939)";
+        }
+        root.addEventListener("keydown", function(event) {
+          if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+        });
+        slider.addEventListener("input", function() {
+          selectStage(Number(slider.value));
+        });
+        selectStage(0);
+        return root;
+      }
+      module.exports = { buildStageViewer };
+    }
+  });
+
   // src/ui/dialogs/aging_texture_dialog.js
   var require_aging_texture_dialog = __commonJS({
     "src/ui/dialogs/aging_texture_dialog.js"(exports, module) {
@@ -32216,12 +32353,12 @@
       var textureExport = require_aging_texture_export();
       var texturePreview = require_aging_texture_preview();
       var iconGenerator = require_icon_generator();
+      var { buildStageViewer } = require_aging_stage_viewer();
       var { getConfig } = require_persistence();
       var { showToast: showToast2 } = require_notify();
       var { createLogger: createLogger2 } = require_logger();
       var path = __require("path");
       var log2 = createLogger2("AgingTextureDialog");
-      var PREVIEW_STAGES = [1, 4, 8, 12, 16];
       var MAX_OUTPUT_BYTES = 192 * 1024 * 1024;
       function generatedTextureIds() {
         var ids = {};
@@ -32370,10 +32507,8 @@
           lines: [status],
           buttons: ["\u53D6\u6D88"],
           progress_bar: { progress: 0 },
-          onButton: function() {
+          onCancel: function() {
             cancelled = true;
-            dialog.hide();
-            return false;
           }
         });
         dialog.show();
@@ -32388,12 +32523,12 @@
           }
         };
       }
-      function renderVehiclePreviews(results, surface) {
+      async function renderVehiclePreviews(results, surface, project, shouldStop, onProgress) {
         var referenceIds = {};
         (surface.referenceTextureIds || []).forEach(function(uuid) {
           referenceIds[uuid] = true;
         });
-        var projectTextures = Project && Project !== 0 && Array.isArray(Project.textures) ? Project.textures : [];
+        var projectTextures = project.textures || [];
         var overlays = results.filter(function(result) {
           return !!referenceIds[result.sourceUuid];
         }).map(function(result) {
@@ -32404,28 +32539,36 @@
           return { result, texture };
         });
         if (!overlays.length) throw new Error("\u5F53\u524D\u6A21\u578B\u6CA1\u6709\u7ED1\u5B9A\u6240\u9009\u7684\u6E90\u6D82\u88C5");
-        return PREVIEW_STAGES.map(function(stageNumber) {
-          var stageOverlays = overlays.map(function(entry) {
-            var stage = entry.result.stages[stageNumber - 1];
-            return {
-              texture: entry.texture,
-              data: stage.data,
-              width: entry.result.width,
-              height: entry.result.height
-            };
+        function capture() {
+          return iconGenerator.renderProjectScreenshot({ outputSize: 512 });
+        }
+        var frames = [];
+        var total = generator.STAGE_COUNT + 1;
+        for (var stageNumber = 0; stageNumber < total; stageNumber++) {
+          await new Promise(function(resolve) {
+            setTimeout(resolve, 0);
           });
-          return {
-            stage: stageNumber,
-            dataUrl: texturePreview.withOverlayLayers(stageOverlays, function() {
-              return iconGenerator.renderProjectScreenshot({ outputSize: 512 });
-            })
-          };
-        });
+          if (shouldStop()) return null;
+          if (stageNumber === 0) {
+            frames.push(capture());
+          } else {
+            var stageOverlays = overlays.map(function(entry) {
+              return {
+                texture: entry.texture,
+                data: entry.result.stages[stageNumber - 1].data,
+                width: entry.result.width,
+                height: entry.result.height
+              };
+            });
+            frames.push(texturePreview.withOverlayLayers(stageOverlays, capture));
+          }
+          onProgress(frames.length, total);
+        }
+        return frames;
       }
       function buildPreviewElement(results, surface, modifiedCount, modelPreviews, modelPreviewError) {
         var root = document.createElement("div");
-        root.style.maxHeight = "62vh";
-        root.style.minWidth = "660px";
+        root.style.maxHeight = "68vh";
         root.style.overflow = "auto";
         root.style.padding = "4px";
         var summary = document.createElement("div");
@@ -32433,6 +32576,13 @@
         summary.style.fontWeight = "600";
         summary.textContent = surface.faceCount + " \u4E2A Cube \u9762 \xB7 " + surface.mappedTexels + " \u4E2A UV \u50CF\u7D20 \xB7 Blockbench \u6807\u79F0 " + surface.textureResolutionScale.toFixed(0) + "x \xB7 \u9762\u7EA7\u5B9E\u6D4B\u4E2D\u4F4D " + surface.medianPixelDensity.toFixed(2) + " px/\u6A21\u578B\u5355\u4F4D \xB7 " + results.length + " \u5F20\u6D82\u88C5 \xB7 \u6BCF\u5F20 16 \u9636\u6BB5";
         root.appendChild(summary);
+        if (modifiedCount) {
+          var warning = document.createElement("div");
+          warning.style.color = "var(--color-error, #ef7777)";
+          warning.style.marginBottom = "10px";
+          warning.textContent = "\u68C0\u6D4B\u5230 " + modifiedCount + " \u5F20\u5DF2\u7F16\u8F91\u7684\u751F\u6210\u8D34\u56FE\uFF1B\u786E\u8BA4\u540E\u4F1A\u4EE5\u672C\u6B21\u751F\u6210\u7ED3\u679C\u8986\u76D6\u8FD9\u4E9B\u624B\u7ED8\u4FEE\u6539\u3002";
+          root.appendChild(warning);
+        }
         var previewHeading = document.createElement("div");
         previewHeading.style.marginBottom = "6px";
         previewHeading.style.fontWeight = "600";
@@ -32445,32 +32595,7 @@
           modelWarning.textContent = "\u65E0\u6CD5\u751F\u6210\u8F7D\u5177\u622A\u56FE\uFF1A" + modelPreviewError;
           root.appendChild(modelWarning);
         } else {
-          var modelGrid = document.createElement("div");
-          modelGrid.style.display = "grid";
-          modelGrid.style.gridTemplateColumns = "repeat(3, minmax(0, 1fr))";
-          modelGrid.style.gap = "10px";
-          modelGrid.style.marginBottom = "12px";
-          modelPreviews.forEach(function(preview) {
-            var item = document.createElement("div");
-            item.style.minWidth = "0";
-            var label = document.createElement("div");
-            label.style.marginBottom = "4px";
-            label.textContent = "\u9636\u6BB5 " + preview.stage;
-            var image = document.createElement("img");
-            image.src = preview.dataUrl;
-            image.alt = "\u8F7D\u5177\u505A\u65E7\u9636\u6BB5 " + preview.stage;
-            image.width = 176;
-            image.height = 176;
-            image.style.width = "100%";
-            image.style.height = "auto";
-            image.style.aspectRatio = "1";
-            image.style.objectFit = "contain";
-            image.style.background = "repeating-conic-gradient(#777 0% 25%, transparent 0% 50%) 50% / 12px 12px";
-            item.appendChild(label);
-            item.appendChild(image);
-            modelGrid.appendChild(item);
-          });
-          root.appendChild(modelGrid);
+          root.appendChild(buildStageViewer(modelPreviews));
         }
         var previewNote = document.createElement("div");
         previewNote.style.marginBottom = "10px";
@@ -32508,13 +32633,6 @@
           overlapWarning.textContent = "\u68C0\u6D4B\u5230 " + surface.overlapTexels + " \u4E2A\u8D34\u56FE\u50CF\u7D20\u4F4D\u7F6E\u5728\u540C\u4E00\u6D82\u88C5\u5185\u88AB\u591A\u4E2A Cube \u9762\u5171\u7528\u3002\u53C2\u4E0E\u751F\u6210\u7684\u9762\u6309\u91C7\u6837\u987A\u5E8F\u540E\u5199\u8986\u76D6\u5148\u5199\uFF1B\u5171\u7528\u9762\u7684\u6700\u7EC8\u8D34\u56FE\u50CF\u7D20\u76F8\u540C\uFF0C\u6750\u8D28\u6392\u9664\u4E5F\u65E0\u6CD5\u5C06\u5171\u4EAB\u50CF\u7D20\u62C6\u5F00\u3002";
           root.appendChild(overlapWarning);
         }
-        if (modifiedCount) {
-          var warning = document.createElement("div");
-          warning.style.color = "var(--color-error, #ef7777)";
-          warning.style.marginBottom = "10px";
-          warning.textContent = "\u68C0\u6D4B\u5230 " + modifiedCount + " \u5F20\u5DF2\u7F16\u8F91\u7684\u751F\u6210\u8D34\u56FE\uFF1B\u786E\u8BA4\u540E\u4F1A\u4EE5\u672C\u6B21\u751F\u6210\u7ED3\u679C\u8986\u76D6\u8FD9\u4E9B\u624B\u7ED8\u4FEE\u6539\u3002";
-          root.appendChild(warning);
-        }
         results.forEach(function(result) {
           var section = document.createElement("section");
           section.style.padding = "6px 0";
@@ -32531,7 +32649,7 @@
         });
         return root;
       }
-      function showPreviewDialog(results, settings2, surface, analysis, modelPreviews, modelPreviewError) {
+      function showPreviewDialog(results, settings2, surface, analysis, modelPreviews, modelPreviewError, project) {
         var root = buildPreviewElement(results, surface, analysis.modified.length, modelPreviews, modelPreviewError);
         var existingCount = analysis.plans.filter(function(plan) {
           return !!plan.existing;
@@ -32540,27 +32658,32 @@
         var dialog = new Dialog({
           id: "mm_aging_texture_preview",
           title: "\u505A\u65E7\u8D34\u56FE\u9884\u89C8",
-          width: 760,
+          width: 880,
           lines: [root],
           buttons: [actionLabel, "\u53D6\u6D88"],
           onButton: function(button) {
             if (button !== 0) return;
+            if (Project !== project) {
+              showToast2("\u5F53\u524D\u9879\u76EE\u5DF2\u5207\u6362\uFF0C\u672A\u5199\u5165\u505A\u65E7\u8D34\u56FE\u3002", "warning");
+              return;
+            }
             try {
               var result = projectService.commitGeneratedTextures(results, {
                 allowOverwriteModified: analysis.modified.length > 0,
                 settings: settings2
               });
-              dialog.hide();
               showToast2("\u505A\u65E7\u8D34\u56FE\u5DF2\u52A0\u5165\u7EB9\u7406\u5217\u8868\uFF1A\u65B0\u589E " + result.created + "\uFF0C\u66F4\u65B0 " + result.updated + " \u5F20\u3002", "positive", 6e3);
             } catch (e) {
               log2.error("\u63D0\u4EA4\u505A\u65E7\u8D34\u56FE\u5931\u8D25", e);
               showToast2("\u52A0\u5165\u7EB9\u7406\u5217\u8868\u5931\u8D25: " + (e && e.message ? e.message : String(e)), "error", 7e3);
+              return false;
             }
           }
         });
         dialog.show();
       }
       function beginGeneration(formData, formSpec) {
+        var project = Project;
         var input = collectFormValues(formData, formSpec.primaryTexture, formSpec.candidates, formSpec.materialNames);
         if (!input.settings.weatheringStrength && !input.settings.paintLossStrength && !input.settings.corrosionStrength) {
           throw new Error("\u81F3\u5C11\u5C06\u4E00\u9879\u505A\u65E7\u5F3A\u5EA6\u8BBE\u4E3A\u5927\u4E8E 0");
@@ -32575,21 +32698,41 @@
         var analysis = projectService.analyzeTargets(input.sources);
         if (analysis.conflicts.length) throw new Error(analysis.conflicts.join("\n"));
         var progress = progressDialog();
-        var generationSettings = Object.assign({}, input.settings, { shouldCancel: progress.isCancelled });
-        generator.generateAgingStagesAsync(sources, surface, generationSettings, progress.setProgress).then(function(results) {
-          progress.dialog.hide();
+        var stopped = false;
+        function shouldStop() {
+          stopped = stopped || progress.isCancelled() || Project !== project || !progress.dialog.object.isConnected;
+          return stopped;
+        }
+        function hideProgress() {
+          if (progress.dialog.object.isConnected) progress.dialog.hide();
+        }
+        var generationSettings = Object.assign({}, input.settings, { shouldCancel: shouldStop });
+        generator.generateAgingStagesAsync(sources, surface, generationSettings, function(value, name, stage) {
+          progress.setProgress(value * 0.8, name, stage);
+        }).then(async function(results) {
+          if (shouldStop()) {
+            hideProgress();
+            return;
+          }
           var modelPreviews = [];
           var modelPreviewError = "";
           try {
-            modelPreviews = renderVehiclePreviews(results, surface);
+            progress.setProgress(0.8, "\u6B63\u5728\u6E32\u67D3\u8F7D\u5177\u9884\u89C8\u2026");
+            modelPreviews = await renderVehiclePreviews(results, surface, project, shouldStop, function(done, total) {
+              progress.setProgress(0.8 + done / total * 0.2, "\u6B63\u5728\u6E32\u67D3\u8F7D\u5177\u9884\u89C8 \xB7 " + done + "/" + total + " \u5E27");
+            });
           } catch (e) {
             modelPreviewError = e && e.message ? e.message : String(e);
             log2.warn("\u8F7D\u5177\u505A\u65E7\u9884\u89C8\u622A\u56FE\u5931\u8D25", e);
           }
-          showPreviewDialog(results, input.settings, surface, analysis, modelPreviews, modelPreviewError);
+          var canShowPreview = !shouldStop() && modelPreviews !== null;
+          hideProgress();
+          if (!canShowPreview) return;
+          showPreviewDialog(results, input.settings, surface, analysis, modelPreviews, modelPreviewError, project);
         }).catch(function(e) {
-          progress.dialog.hide();
-          if (progress.isCancelled()) return;
+          if (progress.isCancelled() || Project !== project) stopped = true;
+          hideProgress();
+          if (stopped) return;
           log2.error("\u751F\u6210\u505A\u65E7\u8D34\u56FE\u5931\u8D25", e);
           showToast2("\u751F\u6210\u5931\u8D25: " + (e && e.message ? e.message : String(e)), "error", 7e3);
         });
@@ -32693,7 +32836,8 @@
         showExportAgingTexturesDialog,
         _internals: {
           resolveSourceTextures,
-          collectSelectedSources
+          collectSelectedSources,
+          renderVehiclePreviews
         }
       };
     }

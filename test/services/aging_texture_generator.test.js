@@ -285,6 +285,23 @@ describe('services/aging_texture_generator', () => {
         expect(finiteSeeds.every((time) => time >= 0 && time <= 1)).toBe(true);
     });
 
+    test('相同随机时钟下高风险边沿比平面更早出现独立锈点', () => {
+        const fields = {
+            corrosion: new Float32Array([0.5, 0.5]),
+            chips: new Float32Array([0.5, 0.5]),
+            edge: new Float32Array([0, 1]),
+            texelGrain: new Float32Array([0.5, 0.5]),
+            corrosionClock: new Float32Array([0.99, 0.99]),
+            areaRatio: new Float32Array([1, 1]),
+        };
+        const noChipArrival = new Float32Array([Infinity, Infinity]);
+        const seeds = generator._internals.makeCorrosionSeeds(fields, noChipArrival, 0, 1);
+
+        expect(seeds[0]).toBeGreaterThanOrEqual(0);
+        expect(seeds[1]).toBeGreaterThanOrEqual(0);
+        expect(seeds[1]).toBeLessThan(seeds[0]);
+    });
+
     test('成核按表面面积归一化，32x 密度降低单 texel 成核概率', () => {
         const lowDensity = makeNodeSurface(16, 16, 16);
         const highDensity = makeNodeSurface(32, 32, 32);
