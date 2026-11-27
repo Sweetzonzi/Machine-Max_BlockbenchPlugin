@@ -45,7 +45,8 @@ plugin.js                      # 插件入口（103行）
   │     ├── icon_fit.js          # 纯函数：AABB → 正交 zoom / target
   │     ├── icon_generator.js    # 离屏渲染 + PNG 写盘（不写 _uiState）
   │     ├── aging_surface_sampler.js # Cube UV → 模型空间采样；共享 UV 覆盖报告与非 Cube 使用检查
-  │     ├── aging_texture_generator.js # 确定性涂层风化 / 掉漆 / 锈蚀及 16 阶段像素生成
+  │     ├── aging_surface_graph.js # SurfacePatch 像素节点、共边缝合与测地到达时间
+  │     ├── aging_texture_generator.js # 确定性涂层风化 / 成核-生长掉漆与锈蚀及 16 阶段像素生成
   │     ├── aging_texture_preview.js # 原生 TextureLayer 临时叠加与载具截图状态恢复
   │     ├── aging_texture_project.js # Project 清单、普通纹理写入、手绘修改检测与撤销快照
   │     ├── aging_texture_export.js # 当前贴图画布 → 完整 16 阶段 PNG 集的路径检查与批量写盘

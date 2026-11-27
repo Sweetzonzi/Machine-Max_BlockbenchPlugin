@@ -19,8 +19,9 @@ src/services/
 ├── icon_fit.js        # 纯函数：AABB → 正交 zoom / target
 ├── icon_generator.js  # 离屏渲染 + PNG 写盘（128 / 256 / 512，默认 128）
 ├── cube_uv.js         # clearCubeUv / resolveCubes：清空方块六面 UV（碰撞几何不可见化）
-├── aging_surface_sampler.js # Cube UV → 模型空间表面数据、材质排除与共享 UV 统计
-├── aging_texture_generator.js # 纯确定性涂层风化 / 掉漆 / 锈蚀像素场与 16 阶段生成
+├── aging_surface_sampler.js # Cube UV → 独立 SurfacePatch/像素 incidence、材质排除与共享 UV 统计
+├── aging_surface_graph.js # 纯几何共边拓扑、像素邻接、边缘风险与 Dijkstra 到达时间
+├── aging_texture_generator.js # 确定性风化 / 掉漆 / 锈蚀像素场与 16 阶段生成
 ├── aging_texture_preview.js # 原生 TextureLayer 临时叠加与截图后的状态恢复
 ├── aging_texture_project.js # Project 生成清单、Texture 写入、手绘保护与撤销 / 重做快照
 ├── aging_texture_export.js # 当前 Texture.canvas → 完整 16 PNG 批量落盘
@@ -40,8 +41,9 @@ src/services/
 | 导入计划与冲突决议 | `import_plan.js` → `planImports(inputs, parts)` / `resolvePlan(plan, action)` | 纯函数：`new/existing/duplicate` 判定、`takenIds`、两遍 `finalId` 分配；不读盘、不写配置、不弹框。编排与 I/O 在 `drag_import.importParts`（docs/15） |
 | 内容包 fs | `pack.js` | 创建/打开/读 meta 的薄包装；`createPack(dirPath, meta, { namespace })` 的命名空间是导出目录名（省略时按 id 后缀推断，非法值在 mkdir 前拒绝）；`findPackInSiblings` / `resolveChainDependencies`（跳过内置 `machine_max:builtin`，返回 `unresolved`）/ `resolveDeclaredDependencies`（按 `meta.dependencies` 在父目录解析直接 + 一层间接依赖，返回 `declaredCount` 以区分"没声明"和"声明了但没找到"） |
 | 图标生成 | `icon_generator.js` | `generate(config, options)`：离屏渲染 + PNG 写盘（`outputSize` 128/256/512，默认 128）；元素级显隐按 `icon_visibility.buildVisibility` 的 `retained` 判定；`icon_paths` / `icon_visibility` / `icon_fit` 为纯函数；`part.icon` 由 UI 调 `ops.setPartIcons` |
-| 做旧表面采样 | `aging_surface_sampler.js` → `buildSurfaceMap(sources, excludedMaterials)` | Blockbench CubeFace UV 像素映射到模型空间位置 / 法线 / 几何边缘距离，并按位图像素覆盖量与 Cube 面尺寸估算局部像素密度；共享 UV 按 Cube/面遍历顺序后写覆盖先写并统计提示；拒绝被 Mesh 等非 Cube 几何共用的源纹理 |
-| 做旧像素生成 | `aging_texture_generator.js` → `generateAgingStages[Async](sources, surface, settings)` | 确定性多尺度 3D 噪声按代表像素密度换算波长，边缘宽度按局部密度换算；三项独立强度；同批替换涂装共享损伤位置；输出 16 个二值 alpha 的完整结果 |
+| 做旧表面采样 | `aging_surface_sampler.js` → `buildSurfaceMap(sources, excludedMaterials)` | CubeFace 仅作 Blockbench 适配输入；每个“面 × texel”保留独立 incidence，patch 用模型空间基点/步向量表示；输出 winner 保持共享 UV 后采样覆盖语义；拒绝被 Mesh 等非 Cube 几何共用的源纹理 |
+| 做旧表面图 | `aging_surface_graph.js` → `buildSurfaceGraph(surface)` / `computeArrivalTimes[Async](...)` | 纯 SurfacePatch 图；面内 8 邻居按物理步长计价，几何共边做共线区间匹配并支持 T junction；真实空隙不连；边缘风险由匹配边类型近似；多源 Dijkstra 支持透明像素屏障 |
+| 做旧像素生成 | `aging_texture_generator.js` → `generateAgingStages[Async](sources, surface, settings)` | 多尺度模型空间易损场、表面积归一化的独立成核时钟与表面图传播共同产生掉漆/锈蚀到达场；掉漆露底延迟提供锈源，锈蚀也可在涂层下独立成核；winner incidence 回写共享 UV，多涂装共享损伤位置但读取各自 RGB；输出 16 个二值 alpha 的完整结果 |
 | 做旧模型预览 | `aging_texture_preview.js` → `withOverlayLayers(overlays, render)` | 临时使用 Blockbench `TextureLayer` 叠加阶段图；截图回调后恢复图层栈、画布像素和材质，不修改 CubeFace 或撤销栈 |
 | 做旧纹理项目集成 | `aging_texture_project.js` → `commitGeneratedTextures(results, options)` | 生成普通可编辑 `Texture` 并记录 Project Property；用像素哈希识别手绘修改；自定义 Blockbench undo save 随纹理撤销 / 重做恢复 |
 | 做旧 PNG 导出 | `aging_texture_export.js` → `planExport(root, sources)` / `writePlan(plan)` | 从纹理列表当前画布编码 PNG，检查完整阶段集、尺寸、资源路径与二值 alpha；写盘前暂存并在失败时回滚 |

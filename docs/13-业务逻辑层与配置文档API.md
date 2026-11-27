@@ -104,7 +104,7 @@ docs/11 落地了「改配置必须走业务函数、撤销边界在业务函数
 | `src/core/` | 12 | 4,430 |
 | `src/codec/` | 10 JS（11 含 AGENTS.md） | 1,282 |
 | `src/ops/` | 10（含 `shared.js` / `AGENTS.md`） | — |
-| `src/services/` | 16（原 11 个服务 + aging_surface_sampler / aging_texture_generator / aging_texture_preview / aging_texture_project / aging_texture_export） | — |
+| `src/services/` | 17（原 11 个服务 + aging_surface_sampler / aging_surface_graph / aging_texture_generator / aging_texture_preview / aging_texture_project / aging_texture_export） | — |
 | `src/mcp/` | 4（index / tools / params / result） | — |
 | `src/managers/` · `src/generators/` · `src/import/` | 5 · 6 · 3 | 330 · 440 · 859 |
 
@@ -1087,7 +1087,8 @@ src/services/
 ├── icon_fit.js        # 纯函数：AABB + right/up → 正交 zoom / target
 ├── icon_generator.js  # 离屏 Preview 渲染 + 128 PNG 写盘（不进撤销）
 ├── aging_surface_sampler.js # Cube UV → 模型空间位置 / 法线 / 边缘距离；共享 UV 后写覆盖先写，拒绝非 Cube 共用
-├── aging_texture_generator.js # 确定性风化 / 掉漆 / 锈蚀字段与完整 16 阶段 RGBA 生成
+├── aging_surface_graph.js # 每面像素 incidence 图、几何共边缝合、边缘风险与测地到达时间
+├── aging_texture_generator.js # 表面积归一化成核时钟 + 表面图传播的风化 / 掉漆 / 锈蚀与完整 16 阶段 RGBA 生成
 ├── aging_texture_preview.js # 原生 TextureLayer 临时叠加与模型截图状态恢复
 ├── aging_texture_project.js # 普通 Texture 写入、Project 生成清单、手绘哈希保护、撤销快照
 ├── aging_texture_export.js # 当前画布 PNG 编码、路径/alpha 检查、批量暂存与回滚

@@ -174,21 +174,29 @@ function progressDialog() {
     status.style.minWidth = '320px';
     status.style.padding = '8px 2px';
     status.textContent = '正在计算模型表面损伤场…';
+    var cancelled = false;
     var dialog = new Dialog({
         id: 'mm_aging_texture_progress',
         title: '正在生成做旧贴图',
         lines: [status],
-        buttons: ['生成中…'],
+        buttons: ['取消'],
         progress_bar: { progress: 0 },
-        onButton: function () { return false; },
+        onButton: function () {
+            cancelled = true;
+            dialog.hide();
+            return false;
+        },
     });
     dialog.show();
     return {
         dialog: dialog,
         setProgress: function (progress, sourceName, stage) {
             if (dialog.progress_bar) dialog.progress_bar.setProgress(progress);
-            status.textContent = (sourceName || '') + ' · 阶段 ' + stage + '/16';
+            status.textContent = stage
+                ? (sourceName || '') + ' · 阶段 ' + stage + '/16'
+                : (sourceName || '正在计算模型表面损伤场…');
         },
+        isCancelled: function () { return cancelled; },
     };
 }
 
@@ -290,6 +298,23 @@ function buildPreviewElement(results, surface, modifiedCount, modelPreviews, mod
         : '截图使用等距视角；做旧效果通过 Blockbench 原生贴图图层临时叠加，模型 UV 与源贴图绑定保持不变。';
     root.appendChild(previewNote);
 
+    var alphaMismatchSources = results.filter(function (result) { return result.alphaMismatchPixels > 0; });
+    if (alphaMismatchSources.length) {
+        var alphaWarning = document.createElement('div');
+        alphaWarning.style.color = 'var(--color-warning, #e0b14d)';
+        alphaWarning.style.marginBottom = '10px';
+        alphaWarning.textContent = alphaMismatchSources.length + ' 张替换涂装的透明区域与第一张源涂装不同；传播屏障按第一张源涂装计算。替换涂装仍按自身 alpha 保留透明像素。';
+        root.appendChild(alphaWarning);
+    }
+
+    if (surface.occlusionChecked === false) {
+        var occlusionWarning = document.createElement('div');
+        occlusionWarning.style.color = 'var(--color-warning, #e0b14d)';
+        occlusionWarning.style.marginBottom = '10px';
+        occlusionWarning.textContent = '本次未检测被其他几何遮挡的内部面。模型若有重叠或埋入 Cube，内部棱边也可能影响损伤分布；请检查载具截图预览。';
+        root.appendChild(occlusionWarning);
+    }
+
     if (surface.overlapTexels) {
         var overlapWarning = document.createElement('div');
         overlapWarning.style.color = 'var(--color-warning, #e0b14d)';
@@ -373,7 +398,8 @@ function beginGeneration(formData, formSpec) {
     if (analysis.conflicts.length) throw new Error(analysis.conflicts.join('\n'));
 
     var progress = progressDialog();
-    generator.generateAgingStagesAsync(sources, surface, input.settings, progress.setProgress)
+    var generationSettings = Object.assign({}, input.settings, { shouldCancel: progress.isCancelled });
+    generator.generateAgingStagesAsync(sources, surface, generationSettings, progress.setProgress)
         .then(function (results) {
             progress.dialog.hide();
             var modelPreviews = [];
@@ -388,6 +414,7 @@ function beginGeneration(formData, formSpec) {
         })
         .catch(function (e) {
             progress.dialog.hide();
+            if (progress.isCancelled()) return;
             log.error('生成做旧贴图失败', e);
             showToast('生成失败: ' + (e && e.message ? e.message : String(e)), 'error', 7000);
         });

@@ -84,11 +84,10 @@ describe('services/aging_surface_sampler', () => {
         expect(surface.bounds.min).toEqual([0.5, 0.5, 0]);
         expect(surface.bounds.max).toEqual([15.5, 15.5, 0]);
         expect(surface.medianPixelDensity).toBe(1);
-        expect(surface.pixelDensity[0]).toBe(1);
+        expect(surface.patches[0].pixelDensity).toBe(1);
         expect(surface.textureResolutionScale).toBe(16);
-        const firstPixel = 0;
-        expect(Array.from(surface.positions.slice(firstPixel * 3, firstPixel * 3 + 3))).toEqual([0.5, 0.5, 0]);
-        expect(Array.from(surface.normals.slice(firstPixel * 3, firstPixel * 3 + 3))).toEqual([0, 0, -1]);
+        expect(surface.patches[0].origin).toEqual([0.5, 0.5, 0]);
+        expect(surface.patches[0].normal).toEqual([0, 0, -1]);
         expect(worldMatrixUpdates).toBe(1);
     });
 
@@ -125,8 +124,45 @@ describe('services/aging_surface_sampler', () => {
 
         expect(surface.mappedTexels).toBe(1024);
         expect(surface.medianPixelDensity).toBe(2);
-        expect(surface.pixelDensity[0]).toBe(2);
+        expect(surface.patches[0].pixelDensity).toBe(2);
         expect(surface.textureResolutionScale).toBe(32);
+    });
+
+    test('UV 越界裁切后节点网格与仿射像素寻址保持一致', () => {
+        global.THREE = {
+            Vector3,
+            Matrix3: class { getNormalMatrix() { return {}; } },
+        };
+        const texture = {
+            uuid: 'clipped-uv',
+            getUVWidth: () => 16,
+            getUVHeight: () => 16,
+        };
+        const face = {
+            enabled: true,
+            direction: 'north',
+            uv: [-4, 0, 4, 16],
+            material_name: '',
+            getTexture: () => texture,
+            UVToLocal: ([u, v]) => new Vector3(u * 16, v * 16, 0),
+        };
+        const cube = {
+            type: 'cube',
+            name: 'clipped face',
+            faces: { north: face },
+            mesh: { matrixWorld: { transform() {} }, updateWorldMatrix() {} },
+        };
+        global.Project = { textures: [texture], texture_width: 16, texture_height: 16 };
+        global.Cube = { all: [cube] };
+        global.Outliner = { elements: [cube] };
+
+        const surface = sampler.buildSurfaceMap([{ uuid: texture.uuid, width: 16, height: 16 }]);
+
+        expect(surface.nodeCount).toBe(64);
+        expect(surface.patches[0].width).toBe(4);
+        expect(surface.patches[0].height).toBe(16);
+        expect(surface.positions[0]).toBe(9);
+        expect(surface.nodePatch[surface.outputWinnerNode[0]]).toBe(0);
     });
 
     test('共享 UV 可生成，后采样 Cube 覆盖该像素的模型空间数据并报告重叠', () => {
@@ -171,9 +207,12 @@ describe('services/aging_surface_sampler', () => {
 
         expect(surface.mappedTexels).toBe(256);
         expect(surface.overlapTexels).toBe(256);
-        expect(surface.positions[0]).toBe(32.5);
         expect(surface.bounds.min[0]).toBe(0.5);
         expect(surface.bounds.max[0]).toBe(47.5);
+        expect(surface.nodeCount).toBe(512);
+        expect(surface.patches[0].origin[0]).toBe(0.5);
+        expect(surface.patches[1].origin[0]).toBe(32.5);
+        expect(surface.nodePatch[surface.outputWinnerNode[0]]).toBe(1);
     });
 
     test('被排除材质参与 UV 共用警告但不覆盖采样数据', () => {
@@ -221,6 +260,6 @@ describe('services/aging_surface_sampler', () => {
 
         expect(surface.faceCount).toBe(1);
         expect(surface.overlapTexels).toBe(256);
-        expect(surface.positions[0]).toBe(0.5);
+        expect(surface.patches[0].origin[0]).toBe(0.5);
     });
 });

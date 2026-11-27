@@ -30011,6 +30011,7 @@
         up: [0, 1, 0],
         down: [0, -1, 0]
       };
+      var MAX_SURFACE_NODE_COUNT = 1048576;
       function textureOf(face) {
         try {
           return face && typeof face.getTexture === "function" ? face.getTexture() : null;
@@ -30151,124 +30152,285 @@
             if (!face || face.enabled === false) return;
             var faceTexture = textureOf(face);
             var faceTextureId = textureUuid(faceTexture);
-            if (!sourceIds[faceTextureId]) return;
             if (typeof face.UVToLocal !== "function" || !Array.isArray(face.uv) || face.uv.length < 4) {
-              throw new Error("Cube \u9762\u7F3A\u5C11 UV \u5230\u6A21\u578B\u5750\u6807\u7684\u6620\u5C04\u63A5\u53E3: " + (cube.name || "?") + " / " + key);
+              if (sourceIds[faceTextureId]) {
+                throw new Error("Cube \u9762\u7F3A\u5C11 UV \u5230\u6A21\u578B\u5750\u6807\u7684\u6620\u5C04\u63A5\u53E3: " + (cube.name || "?") + " / " + key);
+              }
+              return;
             }
             var isExcluded = !!excluded[String(face.material_name || "").trim()];
-            if (!isExcluded) {
+            var selected = !!sourceIds[faceTextureId];
+            if (selected && !isExcluded) {
               mappedSourceIds[faceTextureId] = true;
               eligibleFaceCount++;
             }
-            faceRecords.push({ cube, face, texture: faceTexture, key, excluded: isExcluded });
+            faceRecords.push({
+              cube,
+              face,
+              texture: faceTexture,
+              key,
+              selected,
+              excluded: isExcluded,
+              eligible: selected && !isExcluded
+            });
           });
         });
         if (!eligibleFaceCount) {
           throw new Error("\u6CA1\u6709\u627E\u5230\u7ED1\u5B9A\u5230\u6240\u9009\u6E90\u6D82\u88C5\u7684 Cube \u9762\u3002\u81F3\u5C11\u9009\u62E9\u4E00\u5F20\u5F53\u524D\u7528\u4E8E\u6A21\u578B\u9762\u7684\u8D34\u56FE\uFF1B\u5176\u4F59\u66FF\u6362\u6D82\u88C5\u53EF\u4EE5\u5C1A\u672A\u7ED1\u5B9A\u3002");
         }
         var count = width * height;
+        var plans = [];
+        var nodeCount = 0;
+        var updatedCubes = typeof WeakSet === "function" ? /* @__PURE__ */ new WeakSet() : null;
+        faceRecords.forEach(function(record) {
+          var texture = record.texture;
+          var face = record.face;
+          var uv = face.uv.map(Number);
+          var du = uv[2] - uv[0];
+          var dv = uv[3] - uv[1];
+          if (!isFinite(du) || !isFinite(dv) || Math.abs(du) < 1e-8 || Math.abs(dv) < 1e-8) return;
+          var xSamples = [];
+          var ySamples = [];
+          var xScale = 0;
+          var yScale = 0;
+          if (record.selected) {
+            var uvWidth = uvResolution(texture, "x");
+            var uvHeight = uvResolution(texture, "y");
+            xScale = width / uvWidth;
+            yScale = height / uvHeight;
+            var xStart = Math.max(0, Math.floor(Math.min(uv[0], uv[2]) * xScale));
+            var xEnd = Math.min(width, Math.ceil(Math.max(uv[0], uv[2]) * xScale));
+            var yStart = Math.max(0, Math.floor(Math.min(uv[1], uv[3]) * yScale));
+            var yEnd = Math.min(height, Math.ceil(Math.max(uv[1], uv[3]) * yScale));
+            for (var x = xStart; x < xEnd; x++) {
+              var u = ((x + 0.5) / xScale - uv[0]) / du;
+              if (u >= 0 && u <= 1) xSamples.push({ pixel: x, coordinate: u });
+            }
+            for (var y = yStart; y < yEnd; y++) {
+              var v = ((y + 0.5) / yScale - uv[1]) / dv;
+              if (v >= 0 && v <= 1) ySamples.push({ pixel: y, coordinate: v });
+            }
+            if (!xSamples.length || !ySamples.length) return;
+          }
+          var plan = {
+            record,
+            uv,
+            du,
+            dv,
+            xSamples,
+            ySamples,
+            width: xSamples.length,
+            height: ySamples.length,
+            xScale,
+            yScale
+          };
+          var cube = record.cube;
+          if (!updatedCubes || !updatedCubes.has(cube)) {
+            if (cube.mesh && typeof cube.mesh.updateWorldMatrix === "function") cube.mesh.updateWorldMatrix(true, false);
+            else if (cube.mesh && typeof cube.mesh.updateMatrixWorld === "function") cube.mesh.updateMatrixWorld(true);
+            if (updatedCubes) updatedCubes.add(cube);
+          }
+          var corners = [
+            localPointToWorld(cube, face.UVToLocal([0, 0])),
+            localPointToWorld(cube, face.UVToLocal([1, 0])),
+            localPointToWorld(cube, face.UVToLocal([1, 1])),
+            localPointToWorld(cube, face.UVToLocal([0, 1]))
+          ];
+          var center = [0, 1, 2].map(function(axis) {
+            return (corners[0][axis] + corners[1][axis] + corners[2][axis] + corners[3][axis]) / 4;
+          });
+          var faceWidth = vectorDistance(corners[0], corners[1]);
+          var faceHeight = vectorDistance(corners[0], corners[3]);
+          var densityU = record.selected ? Math.abs(du) * xScale / faceWidth : 0;
+          var densityV = record.selected ? Math.abs(dv) * yScale / faceHeight : 0;
+          plan.normal = worldNormal(cube, face.direction);
+          plan.corners = corners;
+          plan.center = center;
+          plan.faceWidth = faceWidth;
+          plan.faceHeight = faceHeight;
+          var alongU = [corners[1][0] - corners[0][0], corners[1][1] - corners[0][1], corners[1][2] - corners[0][2]];
+          var alongV = [corners[3][0] - corners[0][0], corners[3][1] - corners[0][1], corners[3][2] - corners[0][2]];
+          var firstU = xSamples.length ? xSamples[0].coordinate : 0;
+          var firstV = ySamples.length ? ySamples[0].coordinate : 0;
+          plan.origin = [0, 1, 2].map(function(axis) {
+            return corners[0][axis] + alongU[axis] * firstU + alongV[axis] * firstV;
+          });
+          plan.stepU = record.selected ? alongU.map(function(value) {
+            return value / (du * xScale);
+          }) : [0, 0, 0];
+          plan.stepV = record.selected ? alongV.map(function(value) {
+            return value / (dv * yScale);
+          }) : [0, 0, 0];
+          plan.pixelDensity = isFinite(densityU) && densityU > 0 && isFinite(densityV) && densityV > 0 ? Math.sqrt(densityU * densityV) : 0;
+          if (record.eligible) {
+            nodeCount += plan.width * plan.height;
+            if (nodeCount > MAX_SURFACE_NODE_COUNT) {
+              throw new Error("\u6A21\u578B\u8868\u9762\u50CF\u7D20\u5B9E\u4F8B\u8D85\u8FC7\u9996\u7248 " + MAX_SURFACE_NODE_COUNT.toLocaleString() + " \u4E0A\u9650\uFF1B\u5F53\u524D UV incidence \u81F3\u5C11\u8FBE\u5230 " + nodeCount.toLocaleString() + "\u3002\u8BF7\u51CF\u5C11\u91CD\u53E0 UV \u9762\u6216\u964D\u4F4E\u8D34\u56FE\u5206\u8FA8\u7387\u3002");
+            }
+          }
+          plans.push(plan);
+        });
         var mask = new Uint8Array(count);
-        var seenFaceMasks = /* @__PURE__ */ Object.create(null);
         var positions = new Float32Array(count * 3);
         var normals = new Float32Array(count * 3);
         var edgeDistance = new Float32Array(count);
         var pixelDensity = new Float32Array(count);
+        var outputWinnerNode = new Int32Array(count);
+        outputWinnerNode.fill(-1);
+        var nodePixelIndex = new Uint32Array(nodeCount);
+        var nodePatch = new Uint32Array(nodeCount);
+        var patches = [];
         var min = [Infinity, Infinity, Infinity];
         var max = [-Infinity, -Infinity, -Infinity];
         var mappedTexels = 0;
         var duplicateTexels = 0;
         var overlapTexels = 0;
-        faceRecords.forEach(function(record) {
-          var cube = record.cube;
-          var face = record.face;
-          var texture = record.texture;
-          var textureId = textureUuid(texture);
-          if (!seenFaceMasks[textureId]) seenFaceMasks[textureId] = new Uint8Array(count);
-          var seenFaceMask = seenFaceMasks[textureId];
-          var uvWidth = uvResolution(texture, "x");
-          var uvHeight = uvResolution(texture, "y");
-          var uv = face.uv.map(Number);
-          var du = uv[2] - uv[0];
-          var dv = uv[3] - uv[1];
-          if (!isFinite(du) || !isFinite(dv) || Math.abs(du) < 1e-8 || Math.abs(dv) < 1e-8) return;
-          var xScale = width / uvWidth;
-          var yScale = height / uvHeight;
-          var xStart = Math.max(0, Math.floor(Math.min(uv[0], uv[2]) * xScale));
-          var xEnd = Math.min(width, Math.ceil(Math.max(uv[0], uv[2]) * xScale));
-          var yStart = Math.max(0, Math.floor(Math.min(uv[1], uv[3]) * yScale));
-          var yEnd = Math.min(height, Math.ceil(Math.max(uv[1], uv[3]) * yScale));
-          if (xStart >= xEnd || yStart >= yEnd) return;
-          var normal = null;
-          var faceWidth = 0;
-          var faceHeight = 0;
-          var facePixelDensity = 0;
-          if (!record.excluded) {
-            if (cube.mesh && typeof cube.mesh.updateWorldMatrix === "function") cube.mesh.updateWorldMatrix(true, false);
-            else if (cube.mesh && typeof cube.mesh.updateMatrixWorld === "function") cube.mesh.updateMatrixWorld(true);
-            normal = worldNormal(cube, face.direction);
-            var corner00 = localPointToWorld(cube, face.UVToLocal([0, 0]));
-            var corner10 = localPointToWorld(cube, face.UVToLocal([1, 0]));
-            var corner01 = localPointToWorld(cube, face.UVToLocal([0, 1]));
-            faceWidth = vectorDistance(corner00, corner10);
-            faceHeight = vectorDistance(corner00, corner01);
-            var densityU = Math.abs(du) * xScale / faceWidth;
-            var densityV = Math.abs(dv) * yScale / faceHeight;
-            if (isFinite(densityU) && densityU > 0 && isFinite(densityV) && densityV > 0) {
-              facePixelDensity = Math.sqrt(densityU * densityV);
-            }
+        var nextNode = 0;
+        var plansByTexture = /* @__PURE__ */ Object.create(null);
+        plans.forEach(function(plan) {
+          if (!plan.record.selected) return;
+          var textureId = textureUuid(plan.record.texture);
+          if (!plansByTexture[textureId]) plansByTexture[textureId] = [];
+          plansByTexture[textureId].push(plan);
+        });
+        Object.keys(plansByTexture).forEach(function(textureId) {
+          var seenFaceMask = new Uint8Array(count);
+          plansByTexture[textureId].forEach(function(plan) {
+            plan.ySamples.forEach(function(ySample) {
+              plan.xSamples.forEach(function(xSample) {
+                var pixel = ySample.pixel * width + xSample.pixel;
+                if (seenFaceMask[pixel] === 1) {
+                  overlapTexels++;
+                  seenFaceMask[pixel] = 2;
+                } else if (!seenFaceMask[pixel]) {
+                  seenFaceMask[pixel] = 1;
+                }
+              });
+            });
+          });
+        });
+        plans.forEach(function(plan) {
+          var record = plan.record;
+          var grid = null;
+          var nodeStart = -1;
+          if (record.eligible) {
+            grid = new Int32Array(plan.width * plan.height);
+            grid.fill(-1);
+            nodeStart = nextNode;
           }
-          for (var y = yStart; y < yEnd; y++) {
-            var uvY = (y + 0.5) / yScale;
-            var v = (uvY - uv[1]) / dv;
-            if (v < 0 || v > 1) continue;
-            for (var x = xStart; x < xEnd; x++) {
-              var uvX = (x + 0.5) / xScale;
-              var u = (uvX - uv[0]) / du;
-              if (u < 0 || u > 1) continue;
-              var index = y * width + x;
-              if (seenFaceMask[index] === 1) {
-                overlapTexels++;
-                seenFaceMask[index] = 2;
-              } else if (!seenFaceMask[index]) {
-                seenFaceMask[index] = 1;
-              }
-              if (record.excluded) continue;
-              var point = localPointToWorld(cube, face.UVToLocal([u, v]));
+          var patch = {
+            nodeStart,
+            nodeCount: record.eligible ? plan.width * plan.height : 0,
+            width: plan.width,
+            height: plan.height,
+            grid,
+            eligible: record.eligible,
+            selected: record.selected,
+            excluded: record.excluded,
+            center: plan.center,
+            normal: plan.normal,
+            pixelDensity: plan.pixelDensity,
+            corners: plan.corners,
+            origin: plan.origin,
+            stepU: plan.stepU,
+            stepV: plan.stepV,
+            edges: [],
+            label: (record.cube.name || "?") + " / " + record.key
+          };
+          var patchIndex = patches.length;
+          patches.push(patch);
+          plan.ySamples.forEach(function(ySample, localY) {
+            plan.xSamples.forEach(function(xSample, localX) {
+              var index = ySample.pixel * width + xSample.pixel;
+              if (!record.eligible) return;
+              var point = localPointToWorld(record.cube, record.face.UVToLocal([xSample.coordinate, ySample.coordinate]));
               if (mask[index]) {
-                var previousOffset = index * 3;
-                var previousPoint = [positions[previousOffset], positions[previousOffset + 1], positions[previousOffset + 2]];
-                var previousNormal = [normals[previousOffset], normals[previousOffset + 1], normals[previousOffset + 2]];
-                var normalDot = previousNormal[0] * normal[0] + previousNormal[1] * normal[1] + previousNormal[2] * normal[2];
+                var previousNode = outputWinnerNode[index];
+                var previousPatch = patches[nodePatch[previousNode]];
+                var previousLocal = previousNode - previousPatch.nodeStart;
+                var previousX = previousLocal % previousPatch.width;
+                var previousY = Math.floor(previousLocal / previousPatch.width);
+                var previousPoint = [
+                  previousPatch.origin[0] + previousPatch.stepU[0] * previousX + previousPatch.stepV[0] * previousY,
+                  previousPatch.origin[1] + previousPatch.stepU[1] * previousX + previousPatch.stepV[1] * previousY,
+                  previousPatch.origin[2] + previousPatch.stepU[2] * previousX + previousPatch.stepV[2] * previousY
+                ];
+                var previousNormal = previousPatch.normal;
+                var normalDot = previousNormal[0] * patch.normal[0] + previousNormal[1] * patch.normal[1] + previousNormal[2] * patch.normal[2];
                 if (vectorDistance(previousPoint, point) <= 0.05 && normalDot >= 0.98) duplicateTexels++;
               } else {
                 mappedTexels++;
               }
+              var nodeId = nextNode++;
+              patch.grid[localY * patch.width + localX] = nodeId;
+              nodePatch[nodeId] = patchIndex;
+              nodePixelIndex[nodeId] = index;
+              outputWinnerNode[index] = nodeId;
               mask[index] = 1;
-              var offset = index * 3;
-              positions[offset] = point[0];
-              positions[offset + 1] = point[1];
-              positions[offset + 2] = point[2];
-              normals[offset] = normal[0];
-              normals[offset + 1] = normal[1];
-              normals[offset + 2] = normal[2];
-              edgeDistance[index] = Math.min(u * faceWidth, (1 - u) * faceWidth, v * faceHeight, (1 - v) * faceHeight);
-              pixelDensity[index] = facePixelDensity;
+              var pixelOffset = index * 3;
+              positions[pixelOffset] = point[0];
+              positions[pixelOffset + 1] = point[1];
+              positions[pixelOffset + 2] = point[2];
+              normals[pixelOffset] = patch.normal[0];
+              normals[pixelOffset + 1] = patch.normal[1];
+              normals[pixelOffset + 2] = patch.normal[2];
+              edgeDistance[index] = Math.min(
+                xSample.coordinate * plan.faceWidth,
+                (1 - xSample.coordinate) * plan.faceWidth,
+                ySample.coordinate * plan.faceHeight,
+                (1 - ySample.coordinate) * plan.faceHeight
+              );
+              pixelDensity[index] = patch.pixelDensity;
               for (var axis = 0; axis < 3; axis++) {
                 min[axis] = Math.min(min[axis], point[axis]);
                 max[axis] = Math.max(max[axis], point[axis]);
               }
-            }
+            });
+          });
+          {
+            let nodesAtX = function(x) {
+              var values = [];
+              if (!patch.grid) return values;
+              for (var y = 0; y < patch.height; y++) values.push(patch.grid[y * patch.width + x]);
+              return values;
+            }, nodesAtY = function(y) {
+              var values = [];
+              if (!patch.grid) return values;
+              for (var x = 0; x < patch.width; x++) values.push(patch.grid[y * patch.width + x]);
+              return values;
+            };
+            var corners = patch.corners;
+            var u0X = plan.du > 0 ? 0 : Math.max(0, patch.width - 1);
+            var u1X = plan.du > 0 ? Math.max(0, patch.width - 1) : 0;
+            var v0Y = plan.dv > 0 ? 0 : Math.max(0, patch.height - 1);
+            var v1Y = plan.dv > 0 ? Math.max(0, patch.height - 1) : 0;
+            patch.edges = [
+              { a: corners[0], b: corners[3], nodes: nodesAtX(u0X) },
+              { a: corners[1], b: corners[2], nodes: nodesAtX(u1X) },
+              { a: corners[0], b: corners[1], nodes: nodesAtY(v0Y) },
+              { a: corners[3], b: corners[2], nodes: nodesAtY(v1Y) }
+            ];
           }
         });
         if (!mappedTexels) throw new Error("\u6240\u9009\u9762\u6CA1\u6709\u843D\u5728\u6E90\u6D82\u88C5\u753B\u5E03\u8303\u56F4\u5185\u7684 UV \u50CF\u7D20");
         if (!isFinite(min[0])) throw new Error("\u65E0\u6CD5\u8BA1\u7B97\u6A21\u578B\u8868\u9762\u8303\u56F4");
         var densitySamples = [];
-        for (var densityIndex = 0; densityIndex < count; densityIndex++) {
-          if (mask[densityIndex] && pixelDensity[densityIndex] > 0) densitySamples.push(pixelDensity[densityIndex]);
+        var densityStride = Math.max(1, Math.ceil(count / 65536));
+        for (var densityIndex = 0; densityIndex < count; densityIndex += densityStride) {
+          var winnerNode = outputWinnerNode[densityIndex];
+          if (winnerNode >= 0) {
+            var winnerPatch = patches[nodePatch[winnerNode]];
+            if (winnerPatch.pixelDensity > 0) densitySamples.push(winnerPatch.pixelDensity);
+          }
         }
         return {
           width,
           height,
+          nodeCount,
+          nodePixelIndex,
+          nodePatch,
+          outputWinnerNode,
+          patches,
           mask,
           positions,
           normals,
@@ -30282,7 +30444,9 @@
           duplicateTexels,
           overlapTexels,
           faceCount: eligibleFaceCount,
-          referenceTextureIds: Object.keys(mappedSourceIds)
+          referenceTextureIds: Object.keys(mappedSourceIds),
+          occlusionChecked: false,
+          surfaceNodeLimit: MAX_SURFACE_NODE_COUNT
         };
       }
       module.exports = {
@@ -30298,6 +30462,562 @@
     }
   });
 
+  // src/services/aging_surface_graph.js
+  var require_aging_surface_graph = __commonJS({
+    "src/services/aging_surface_graph.js"(exports, module) {
+      "use strict";
+      init_define_BUILTIN_CONNECTORS();
+      init_define_BUILTIN_CONTROL_GROUPS();
+      init_define_BUILTIN_LANG();
+      init_define_BUILTIN_MATERIALS();
+      init_define_BUILTIN_PACK_META();
+      init_define_BUILTIN_SUBSYSTEMS();
+      init_define_SCHEMAS();
+      var MAX_EDGE_PAIR_CHECKS = 1e6;
+      var MAX_EDGE_CANDIDATE_PAIRS = 25e4;
+      var MAX_EDGE_MATCHES = 5e4;
+      var MAX_SEAM_LINKS = 1e6;
+      function distance3(a, b) {
+        var x = a[0] - b[0];
+        var y = a[1] - b[1];
+        var z = a[2] - b[2];
+        return Math.sqrt(x * x + y * y + z * z);
+      }
+      function dot3(a, b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      }
+      function cross3(a, b) {
+        return [
+          a[1] * b[2] - a[2] * b[1],
+          a[2] * b[0] - a[0] * b[2],
+          a[0] * b[1] - a[1] * b[0]
+        ];
+      }
+      function subtract3(a, b) {
+        return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+      }
+      function scale3(a, amount) {
+        return [a[0] * amount, a[1] * amount, a[2] * amount];
+      }
+      function nodePosition(surface, nodeId) {
+        if (surface.nodePositions) {
+          var offset = nodeId * 3;
+          return [surface.nodePositions[offset], surface.nodePositions[offset + 1], surface.nodePositions[offset + 2]];
+        }
+        var patch = surface.patches[surface.nodePatch[nodeId]];
+        var local = nodeId - patch.nodeStart;
+        var x = local % patch.width;
+        var y = Math.floor(local / patch.width);
+        return [
+          patch.origin[0] + patch.stepU[0] * x + patch.stepV[0] * y,
+          patch.origin[1] + patch.stepU[1] * x + patch.stepV[1] * y,
+          patch.origin[2] + patch.stepU[2] * x + patch.stepV[2] * y
+        ];
+      }
+      function nodeDistance(surface, a, b) {
+        if (surface.nodePositions) {
+          var aOffset = a * 3;
+          var bOffset = b * 3;
+          var dx = surface.nodePositions[aOffset] - surface.nodePositions[bOffset];
+          var dy = surface.nodePositions[aOffset + 1] - surface.nodePositions[bOffset + 1];
+          var dz = surface.nodePositions[aOffset + 2] - surface.nodePositions[bOffset + 2];
+          return Math.sqrt(dx * dx + dy * dy + dz * dz);
+        }
+        var patchA = surface.patches[surface.nodePatch[a]];
+        var patchB = surface.patches[surface.nodePatch[b]];
+        if (patchA === patchB) {
+          var localA = a - patchA.nodeStart;
+          var localB = b - patchA.nodeStart;
+          var deltaX = localA % patchA.width - localB % patchA.width;
+          var deltaY = Math.floor(localA / patchA.width) - Math.floor(localB / patchA.width);
+          var step = [
+            patchA.stepU[0] * deltaX + patchA.stepV[0] * deltaY,
+            patchA.stepU[1] * deltaX + patchA.stepV[1] * deltaY,
+            patchA.stepU[2] * deltaX + patchA.stepV[2] * deltaY
+          ];
+          return Math.sqrt(dot3(step, step));
+        }
+        return distance3(nodePosition(surface, a), nodePosition(surface, b));
+      }
+      function patchEligible(patch) {
+        return patch.eligible !== false;
+      }
+      function modelTolerance(surface) {
+        var min = surface.bounds.min;
+        var max = surface.bounds.max;
+        var scale = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 1);
+        return Math.max(1e-5, scale * 1e-5);
+      }
+      function edgeBounds(edge) {
+        return {
+          min: [Math.min(edge.a[0], edge.b[0]), Math.min(edge.a[1], edge.b[1]), Math.min(edge.a[2], edge.b[2])],
+          max: [Math.max(edge.a[0], edge.b[0]), Math.max(edge.a[1], edge.b[1]), Math.max(edge.a[2], edge.b[2])]
+        };
+      }
+      function edgeParameter(point, origin, direction, length) {
+        return dot3(subtract3(point, origin), direction);
+      }
+      function pointLineDistance(point, origin, direction, length) {
+        var along = edgeParameter(point, origin, direction, length);
+        return distance3(point, [
+          origin[0] + direction[0] * along,
+          origin[1] + direction[1] * along,
+          origin[2] + direction[2] * along
+        ]);
+      }
+      function faceCreaseAngle(edge, other, tangent) {
+        var midpoint = scale3([edge.a[0] + edge.b[0], edge.a[1] + edge.b[1], edge.a[2] + edge.b[2]], 0.5);
+        var inward = subtract3(edge.patch.center, midpoint);
+        if (dot3(cross3(tangent, inward), edge.patch.normal) < 0) tangent = scale3(tangent, -1);
+        var crossNormals = cross3(edge.patch.normal, other.patch.normal);
+        return Math.atan2(dot3(tangent, crossNormals), dot3(edge.patch.normal, other.patch.normal));
+      }
+      function edgeSamples(edge, surface, lineOrigin, lineDirection, lineLength, low, high, tolerance) {
+        var samples = [];
+        for (var i = 0; i < edge.nodes.length; i++) {
+          var nodeId = edge.nodes[i];
+          if (nodeId < 0) continue;
+          var position = nodePosition(surface, nodeId);
+          var parameter = edgeParameter(position, lineOrigin, lineDirection, lineLength);
+          if (parameter < low - tolerance || parameter > high + tolerance) continue;
+          samples.push({
+            nodeId,
+            parameter,
+            distance: pointLineDistance(position, lineOrigin, lineDirection, lineLength)
+          });
+        }
+        samples.sort(function(a, b) {
+          return a.parameter - b.parameter || a.nodeId - b.nodeId;
+        });
+        return samples;
+      }
+      function nearestSample(samples, parameter, cursor) {
+        while (cursor.index + 1 < samples.length && samples[cursor.index + 1].parameter < parameter) cursor.index++;
+        var best = samples[cursor.index];
+        if (cursor.index + 1 < samples.length) {
+          var next = samples[cursor.index + 1];
+          if (Math.abs(next.parameter - parameter) < Math.abs(best.parameter - parameter)) best = next;
+        }
+        return best;
+      }
+      function makeEdgeMatch(a, b, surface, tolerance) {
+        if (a.patch === b.patch) return null;
+        var vectorA = subtract3(a.b, a.a);
+        var vectorB = subtract3(b.b, b.a);
+        var lengthA = Math.sqrt(dot3(vectorA, vectorA));
+        var lengthB = Math.sqrt(dot3(vectorB, vectorB));
+        if (lengthA <= tolerance || lengthB <= tolerance) return null;
+        var directionA = scale3(vectorA, 1 / lengthA);
+        var directionB = scale3(vectorB, 1 / lengthB);
+        if (Math.abs(dot3(directionA, directionB)) < 0.9999) return null;
+        if (pointLineDistance(b.a, a.a, directionA, lengthA) > tolerance || pointLineDistance(b.b, a.a, directionA, lengthA) > tolerance) return null;
+        var b0 = edgeParameter(b.a, a.a, directionA, lengthA);
+        var b1 = edgeParameter(b.b, a.a, directionA, lengthA);
+        var low = Math.max(0, Math.min(b0, b1));
+        var high = Math.min(lengthA, Math.max(b0, b1));
+        if (high - low <= tolerance) return null;
+        var overlapStart = [
+          a.a[0] + directionA[0] * low,
+          a.a[1] + directionA[1] * low,
+          a.a[2] + directionA[2] * low
+        ];
+        var overlapEnd = [
+          a.a[0] + directionA[0] * high,
+          a.a[1] + directionA[1] * high,
+          a.a[2] + directionA[2] * high
+        ];
+        var directionB = scale3(vectorB, 1 / lengthB);
+        var bStart = edgeParameter(overlapStart, b.a, directionB, lengthB);
+        var bEnd = edgeParameter(overlapEnd, b.a, directionB, lengthB);
+        var centerDistance = distance3(a.patch.center, b.patch.center);
+        if (centerDistance <= tolerance) return null;
+        var tangent = directionA;
+        var angle = faceCreaseAngle(a, b, tangent);
+        var normalDot = dot3(a.patch.normal, b.patch.normal);
+        var risk = Math.abs(normalDot) > 0.995 ? 0.2 : angle > 0 ? 0.82 : 0.12;
+        if (patchEligible(a.patch) !== patchEligible(b.patch)) {
+          risk = 0.12;
+        }
+        return {
+          edgeA: a,
+          edgeB: b,
+          intervalA: { low, high },
+          intervalB: { low: Math.min(bStart, bEnd), high: Math.max(bStart, bEnd) },
+          risk,
+          tolerance
+        };
+      }
+      function appendSeamLinks(match, surface, links) {
+        if (!patchEligible(match.edgeA.patch) || !patchEligible(match.edgeB.patch)) return;
+        var vector = subtract3(match.edgeA.b, match.edgeA.a);
+        var length = Math.sqrt(dot3(vector, vector));
+        if (!length) return;
+        var direction = scale3(vector, 1 / length);
+        var samplesA = edgeSamples(
+          match.edgeA,
+          surface,
+          match.edgeA.a,
+          direction,
+          length,
+          match.intervalA.low,
+          match.intervalA.high,
+          match.tolerance
+        );
+        var samplesB = edgeSamples(
+          match.edgeB,
+          surface,
+          match.edgeA.a,
+          direction,
+          length,
+          match.intervalA.low,
+          match.intervalA.high,
+          match.tolerance
+        );
+        if (!samplesA.length || !samplesB.length) return;
+        function appendNearest(source, target) {
+          var cursor = { index: 0 };
+          source.forEach(function(sample) {
+            var other = nearestSample(target, sample.parameter, cursor);
+            links.push({
+              a: sample.nodeId,
+              b: other.nodeId,
+              cost: sample.distance + Math.abs(sample.parameter - other.parameter) + other.distance
+            });
+            if (links.length > MAX_SEAM_LINKS) {
+              throw new Error("\u6A21\u578B\u8868\u9762\u63A5\u7F1D\u8FDE\u63A5\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_SEAM_LINKS.toLocaleString() + "\uFF1B\u8BF7\u51CF\u5C11\u6781\u5C0F Cube \u7684\u6570\u91CF\u6216 UV \u91CD\u53E0\u3002");
+            }
+          });
+        }
+        appendNearest(samplesA, samplesB);
+        appendNearest(samplesB, samplesA);
+      }
+      function buildSeamLinks(surface) {
+        var edges = [];
+        surface.patches.forEach(function(patch) {
+          patch.edges.forEach(function(edge) {
+            edge.patch = patch;
+            edge.risk = 0.25;
+            edge.id = edges.length;
+            edge.bounds = edgeBounds(edge);
+            edges.push(edge);
+          });
+        });
+        var extents = [0, 1, 2].map(function(axis2) {
+          var min = Infinity;
+          var max = -Infinity;
+          edges.forEach(function(edge) {
+            var center = (edge.bounds.min[axis2] + edge.bounds.max[axis2]) * 0.5;
+            min = Math.min(min, center);
+            max = Math.max(max, center);
+          });
+          return max - min;
+        });
+        var axis = extents.indexOf(Math.max.apply(Math, extents));
+        var sorted = edges.slice().sort(function(a, b) {
+          return a.bounds.min[axis] - b.bounds.min[axis] || a.id - b.id;
+        });
+        var tolerance = modelTolerance(surface);
+        var matches = [];
+        var candidatePairCount = 0;
+        var pairCheckCount = 0;
+        var active = [];
+        for (var i = 0; i < sorted.length; i++) {
+          var current = sorted[i];
+          var stillActive = [];
+          for (var activeIndex = 0; activeIndex < active.length; activeIndex++) {
+            pairCheckCount++;
+            if (pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
+              throw new Error("\u6A21\u578B\u8FB9\u754C\u7A7A\u95F4\u7D22\u5F15\u68C0\u67E5\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_EDGE_PAIR_CHECKS.toLocaleString() + "\uFF1B\u8BF7\u7B80\u5316\u9AD8\u5EA6\u91CD\u53E0\u6216\u8D85\u957F\u8FB9\u754C\u7684\u51E0\u4F55\u3002");
+            }
+            var activeEdge = active[activeIndex];
+            if (activeEdge.bounds.max[axis] >= current.bounds.min[axis] - tolerance) stillActive.push(activeEdge);
+          }
+          active = stillActive;
+          for (var j = 0; j < active.length; j++) {
+            pairCheckCount++;
+            if (pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
+              throw new Error("\u6A21\u578B\u8FB9\u754C\u7A7A\u95F4\u7D22\u5F15\u68C0\u67E5\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_EDGE_PAIR_CHECKS.toLocaleString() + "\uFF1B\u8BF7\u7B80\u5316\u9AD8\u5EA6\u91CD\u53E0\u6216\u8D85\u957F\u8FB9\u754C\u7684\u51E0\u4F55\u3002");
+            }
+            var candidate = active[j];
+            var overlaps = true;
+            for (var otherAxis = 0; otherAxis < 3; otherAxis++) {
+              if (otherAxis === axis) continue;
+              if (candidate.bounds.max[otherAxis] < current.bounds.min[otherAxis] - tolerance || current.bounds.max[otherAxis] < candidate.bounds.min[otherAxis] - tolerance) {
+                overlaps = false;
+                break;
+              }
+            }
+            if (!overlaps) continue;
+            candidatePairCount++;
+            if (candidatePairCount > MAX_EDGE_CANDIDATE_PAIRS) {
+              throw new Error("\u6A21\u578B\u8FB9\u754C\u5019\u9009\u914D\u5BF9\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_EDGE_CANDIDATE_PAIRS.toLocaleString() + "\uFF1B\u51E0\u4F55\u91CD\u53E0\u8FC7\u591A\uFF0C\u65E0\u6CD5\u5728\u4EA4\u4E92\u9884\u7B97\u5185\u53EF\u9760\u6784\u56FE\u3002");
+            }
+            var match = makeEdgeMatch(candidate, current, surface, tolerance);
+            if (match) {
+              matches.push(match);
+              if (matches.length > MAX_EDGE_MATCHES) {
+                throw new Error("\u6709\u6548\u51E0\u4F55\u63A5\u7F1D\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_EDGE_MATCHES.toLocaleString() + "\uFF1B\u8BF7\u68C0\u67E5\u6A21\u578B\u4E2D\u662F\u5426\u5B58\u5728\u5927\u91CF\u91CD\u53E0\u6216\u975E\u6D41\u5F62\u8FB9\u754C\u3002");
+              }
+            }
+          }
+          active.push(current);
+        }
+        var ambiguous = /* @__PURE__ */ Object.create(null);
+        var incidence = /* @__PURE__ */ new Map();
+        matches.forEach(function(match2, index) {
+          [[match2.edgeA, match2.intervalA, match2.edgeB], [match2.edgeB, match2.intervalB, match2.edgeA]].forEach(function(entry) {
+            if (!incidence.has(entry[0])) incidence.set(entry[0], []);
+            incidence.get(entry[0]).push({ index, interval: entry[1], other: entry[2] });
+          });
+        });
+        incidence.forEach(function(entries) {
+          entries.sort(function(a, b) {
+            return a.interval.low - b.interval.low || a.interval.high - b.interval.high;
+          });
+          var active2 = [];
+          entries.forEach(function(entry) {
+            active2 = active2.filter(function(candidate2) {
+              return candidate2.interval.high > entry.interval.low + tolerance;
+            });
+            active2.forEach(function(candidate2) {
+              if (candidate2.other === entry.other) return;
+              ambiguous[candidate2.index] = true;
+              ambiguous[entry.index] = true;
+            });
+            active2.push(entry);
+          });
+        });
+        var links = [];
+        var linkKeys = /* @__PURE__ */ Object.create(null);
+        var acceptedPairs = 0;
+        matches.forEach(function(match2, index) {
+          if (ambiguous[index]) return;
+          acceptedPairs++;
+          match2.edgeA.risk = Math.max(match2.edgeA.risk === 0.25 ? 0 : match2.edgeA.risk, match2.risk);
+          match2.edgeB.risk = Math.max(match2.edgeB.risk === 0.25 ? 0 : match2.edgeB.risk, match2.risk);
+          var matchLinks = [];
+          appendSeamLinks(match2, surface, matchLinks);
+          matchLinks.forEach(function(link) {
+            var low = Math.min(link.a, link.b);
+            var high = Math.max(link.a, link.b);
+            var key = low + ":" + high;
+            if (low === high || linkKeys[key]) return;
+            linkKeys[key] = true;
+            if (links.length >= MAX_SEAM_LINKS) {
+              throw new Error("\u6A21\u578B\u8868\u9762\u63A5\u7F1D\u8FDE\u63A5\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_SEAM_LINKS.toLocaleString() + "\uFF1B\u8BF7\u51CF\u5C11\u6781\u5C0F Cube \u7684\u6570\u91CF\u6216 UV \u91CD\u53E0\u3002");
+            }
+            links.push(link);
+          });
+        });
+        var risk = new Float32Array(surface.nodeCount);
+        var radius = Math.max(1e-4, 3 / Math.max(Number(surface.medianPixelDensity) || 1, 1e-4));
+        surface.patches.forEach(function(patch) {
+          if (!patch.grid) return;
+          for (var y = 0; y < patch.height; y++) {
+            for (var x = 0; x < patch.width; x++) {
+              var nodeId = patch.grid[y * patch.width + x];
+              if (nodeId < 0) continue;
+              var point = nodePosition(surface, nodeId);
+              var value = 0;
+              patch.edges.forEach(function(edge) {
+                var direction = subtract3(edge.b, edge.a);
+                var lengthSquared = dot3(direction, direction);
+                if (!lengthSquared) return;
+                var t = Math.max(0, Math.min(1, dot3(subtract3(point, edge.a), direction) / lengthSquared));
+                var nearest = [
+                  edge.a[0] + direction[0] * t,
+                  edge.a[1] + direction[1] * t,
+                  edge.a[2] + direction[2] * t
+                ];
+                var distance = distance3(point, nearest);
+                value = Math.max(value, edge.risk * Math.exp(-distance / radius));
+              });
+              risk[nodeId] = value;
+            }
+          }
+        });
+        return {
+          edges,
+          links,
+          edgeRisk: risk,
+          matchedEdgePairs: acceptedPairs,
+          ambiguousEdgePairs: Object.keys(ambiguous).length,
+          candidatePairCount,
+          pairCheckCount,
+          occlusionChecked: false
+        };
+      }
+      function buildAdjacency(surface, seamLinks) {
+        var count = surface.nodeCount;
+        var degree = new Uint32Array(count);
+        seamLinks.forEach(function(link) {
+          degree[link.a]++;
+          degree[link.b]++;
+        });
+        var offsets = new Uint32Array(count + 1);
+        for (var i = 0; i < count; i++) offsets[i + 1] = offsets[i] + degree[i];
+        var cursor = offsets.slice(0, count);
+        var neighbors = new Uint32Array(offsets[count]);
+        var costs = new Float32Array(offsets[count]);
+        seamLinks.forEach(function(link) {
+          var aOffset = cursor[link.a]++;
+          var bOffset = cursor[link.b]++;
+          neighbors[aOffset] = link.b;
+          costs[aOffset] = link.cost;
+          neighbors[bOffset] = link.a;
+          costs[bOffset] = link.cost;
+        });
+        return { offsets, neighbors, costs };
+      }
+      function MinHeap() {
+        this.nodes = [];
+        this.values = [];
+      }
+      MinHeap.prototype.push = function(node, value) {
+        var index = this.nodes.length;
+        this.nodes.push(node);
+        this.values.push(value);
+        while (index > 0) {
+          var parent = index - 1 >> 1;
+          if (this.values[parent] < value || this.values[parent] === value && this.nodes[parent] <= node) break;
+          this.nodes[index] = this.nodes[parent];
+          this.values[index] = this.values[parent];
+          index = parent;
+        }
+        this.nodes[index] = node;
+        this.values[index] = value;
+      };
+      MinHeap.prototype.pop = function() {
+        if (!this.nodes.length) return null;
+        var result = { node: this.nodes[0], value: this.values[0] };
+        var lastNode = this.nodes.pop();
+        var lastValue = this.values.pop();
+        if (!this.nodes.length) return result;
+        var index = 0;
+        while (true) {
+          var left = index * 2 + 1;
+          var right = left + 1;
+          if (left >= this.nodes.length) break;
+          var child = right < this.nodes.length && (this.values[right] < this.values[left] || this.values[right] === this.values[left] && this.nodes[right] < this.nodes[left]) ? right : left;
+          if (this.values[child] > lastValue || this.values[child] === lastValue && this.nodes[child] >= lastNode) break;
+          this.nodes[index] = this.nodes[child];
+          this.values[index] = this.values[child];
+          index = child;
+        }
+        this.nodes[index] = lastNode;
+        this.values[index] = lastValue;
+        return result;
+      };
+      function relax(arrival, heap, from, to, cost, maxSpreadDistance, maxArrival, traversable) {
+        if (traversable && !traversable[to]) return;
+        var next = arrival[from] + cost / maxSpreadDistance;
+        var storedNext = Math.fround(next);
+        if (storedNext < arrival[to] && storedNext <= maxArrival) {
+          arrival[to] = storedNext;
+          heap.push(to, storedNext);
+        }
+      }
+      function visitNeighbors(surface, graph, arrival, heap, nodeId, maxSpreadDistance, traversable, expansionLimit) {
+        var patch = surface.patches[surface.nodePatch[nodeId]];
+        var local = nodeId - patch.nodeStart;
+        var x = local % patch.width;
+        var y = Math.floor(local / patch.width);
+        for (var dy = -1; dy <= 1; dy++) {
+          for (var dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            var nx = x + dx;
+            var ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= patch.width || ny >= patch.height) continue;
+            var neighbor = patch.grid[ny * patch.width + nx];
+            if (neighbor < 0) continue;
+            if (dx && dy && (patch.grid[y * patch.width + nx] < 0 || patch.grid[ny * patch.width + x] < 0)) continue;
+            var cost = nodeDistance(surface, nodeId, neighbor);
+            relax(arrival, heap, nodeId, neighbor, cost, maxSpreadDistance, expansionLimit, traversable);
+          }
+        }
+        for (var edge = graph.adjacency.offsets[nodeId]; edge < graph.adjacency.offsets[nodeId + 1]; edge++) {
+          relax(arrival, heap, nodeId, graph.adjacency.neighbors[edge], graph.adjacency.costs[edge], maxSpreadDistance, expansionLimit, traversable);
+        }
+      }
+      function initialArrival(seedStart, traversable) {
+        var arrival = new Float32Array(seedStart.length);
+        arrival.fill(Infinity);
+        var heap = new MinHeap();
+        for (var i = 0; i < seedStart.length; i++) {
+          if (seedStart[i] < 0 || seedStart[i] > 1 || traversable && !traversable[i]) continue;
+          arrival[i] = seedStart[i];
+          heap.push(i, arrival[i]);
+        }
+        return { arrival, heap };
+      }
+      function computeArrivalTimes(surface, graph, seedStart, maxSpreadDistance, traversable, maxArrival) {
+        var state = initialArrival(seedStart, traversable);
+        var arrival = state.arrival;
+        var heap = state.heap;
+        var expansionLimit = maxArrival == null ? 1 : Math.min(1, maxArrival);
+        if (!(maxSpreadDistance > 0)) return arrival;
+        var entry;
+        while (entry = heap.pop()) {
+          if (entry.value !== arrival[entry.node]) continue;
+          if (traversable && !traversable[entry.node]) continue;
+          visitNeighbors(surface, graph, arrival, heap, entry.node, maxSpreadDistance, traversable, expansionLimit);
+        }
+        return arrival;
+      }
+      async function computeArrivalTimesAsync(surface, graph, seedStart, maxSpreadDistance, traversable, onProgress, maxArrival, shouldCancel) {
+        var state = initialArrival(seedStart, traversable);
+        var arrival = state.arrival;
+        var heap = state.heap;
+        var expansionLimit = maxArrival == null ? 1 : Math.min(1, maxArrival);
+        if (!(maxSpreadDistance > 0)) return arrival;
+        var processed = 0;
+        var total = seedStart.length;
+        var entry;
+        while (entry = heap.pop()) {
+          if (processed % 4096 === 0 && shouldCancel && shouldCancel()) throw new Error("\u505A\u65E7\u8D34\u56FE\u751F\u6210\u5DF2\u53D6\u6D88");
+          if (entry.value !== arrival[entry.node]) continue;
+          if (traversable && !traversable[entry.node]) continue;
+          visitNeighbors(surface, graph, arrival, heap, entry.node, maxSpreadDistance, traversable, expansionLimit);
+          processed++;
+          if (processed % 4096 === 0) {
+            if (typeof onProgress === "function") onProgress(Math.min(processed / Math.max(total, 1), 0.99));
+            await new Promise(function(resolve) {
+              setTimeout(resolve, 0);
+            });
+          }
+        }
+        if (typeof onProgress === "function") onProgress(1);
+        return arrival;
+      }
+      function buildSurfaceGraph(surface) {
+        var seamData = buildSeamLinks(surface);
+        return {
+          adjacency: buildAdjacency(surface, seamData.links),
+          edgeRisk: seamData.edgeRisk,
+          matchedEdgePairs: seamData.matchedEdgePairs,
+          ambiguousEdgePairs: seamData.ambiguousEdgePairs,
+          seamLinkCount: seamData.links.length,
+          candidatePairCount: seamData.candidatePairCount,
+          pairCheckCount: seamData.pairCheckCount,
+          occlusionChecked: seamData.occlusionChecked
+        };
+      }
+      module.exports = {
+        buildSurfaceGraph,
+        computeArrivalTimes,
+        computeArrivalTimesAsync,
+        _internals: {
+          makeEdgeMatch,
+          edgeSamples,
+          MinHeap,
+          distance3,
+          modelTolerance
+        },
+        nodePosition
+      };
+    }
+  });
+
   // src/services/aging_texture_generator.js
   var require_aging_texture_generator = __commonJS({
     "src/services/aging_texture_generator.js"(exports, module) {
@@ -30309,7 +31029,13 @@
       init_define_BUILTIN_PACK_META();
       init_define_BUILTIN_SUBSYSTEMS();
       init_define_SCHEMAS();
+      var surfaceGraphService = require_aging_surface_graph();
       var STAGE_COUNT = 16;
+      var REFERENCE_PIXEL_DENSITY = 16;
+      var RUST_ONSET = 0;
+      var RUST_MATURATION_DURATION = 3 / STAGE_COUNT;
+      var PAINT_NUCLEATION_HAZARD = 0.3;
+      var CORROSION_NUCLEATION_HAZARD = 0.28;
       function clamp(value, min, max) {
         return Math.max(min, Math.min(max, value));
       }
@@ -30378,8 +31104,9 @@
         if (!isFinite(number)) return 0;
         return clamp(number, 0, 1);
       }
-      function buildFields(surface, seed) {
-        var count = surface.mask.length;
+      function createFieldState(surface, seed) {
+        var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.patches);
+        var count = hasNodes ? surface.nodeCount : surface.mask.length;
         var fields = {
           weather: new Float32Array(count),
           chips: new Float32Array(count),
@@ -30387,7 +31114,10 @@
           detail: new Float32Array(count),
           texelGrain: new Float32Array(count),
           edge: new Float32Array(count),
-          up: new Float32Array(count)
+          up: new Float32Array(count),
+          areaRatio: new Float32Array(count),
+          chipClock: new Float32Array(count),
+          corrosionClock: new Float32Array(count)
         };
         var seedValue = hashSeed(seed);
         var min = surface.bounds.min;
@@ -30402,33 +31132,215 @@
         if (!isFinite(medianPixelDensity) || medianPixelDensity <= 0) medianPixelDensity = 1;
         var modelPixelScale = modelScale * medianPixelDensity;
         var textureWidth = Number(surface.width) || count;
-        var weatherFrequencies = pixelWavelengthFrequencies(modelPixelScale, [80, 32, 12]);
-        var chipFrequencies = pixelWavelengthFrequencies(modelPixelScale, [32, 12, 5]);
-        var corrosionFrequencies = pixelWavelengthFrequencies(modelPixelScale, [96, 32, 12]);
-        for (var i = 0; i < count; i++) {
-          if (!surface.mask[i]) continue;
-          var offset = i * 3;
-          var x = (surface.positions[offset] - min[0]) / modelScale;
-          var y = (surface.positions[offset + 1] - min[1]) / modelScale;
-          var z = (surface.positions[offset + 2] - min[2]) / modelScale;
-          fields.weather[i] = fractalNoise(x, y, z, seedValue, 11, weatherFrequencies);
-          fields.chips[i] = fractalNoise(x, y, z, seedValue, 31, chipFrequencies);
-          fields.corrosion[i] = fractalNoise(x, y, z, seedValue, 53, corrosionFrequencies);
-          var texelX = i % textureWidth;
-          var texelY = Math.floor(i / textureWidth);
-          fields.texelGrain[i] = latticeValue(seedValue, texelX, texelY, 0, 89);
-          fields.detail[i] = valueNoise3(x * 47, y * 47, z * 47, seedValue, 71) * 0.7 + fields.texelGrain[i] * 0.3;
-          var localPixelDensity = surface.pixelDensity ? Number(surface.pixelDensity[i]) : medianPixelDensity;
-          if (!isFinite(localPixelDensity) || localPixelDensity <= 0) localPixelDensity = medianPixelDensity;
-          fields.edge[i] = clamp(1 - surface.edgeDistance[i] * localPixelDensity / 3.5, 0, 1);
-          fields.up[i] = clamp(surface.normals[offset + 1], -1, 1);
+        return {
+          hasNodes,
+          count,
+          fields,
+          seedValue,
+          min,
+          modelScale,
+          medianPixelDensity,
+          textureWidth,
+          weatherFrequencies: pixelWavelengthFrequencies(modelPixelScale, [80, 32, 12]),
+          chipFrequencies: pixelWavelengthFrequencies(modelPixelScale, [32, 12, 5]),
+          corrosionFrequencies: pixelWavelengthFrequencies(modelPixelScale, [96, 32, 12])
+        };
+      }
+      function fillFieldAt(surface, state, graph, index) {
+        var fields = state.fields;
+        var samplePixel = state.hasNodes ? surface.nodePixelIndex[index] : index;
+        if (!surface.mask[samplePixel]) return;
+        var offset = index * 3;
+        var samplePatch = state.hasNodes ? surface.patches[surface.nodePatch[index]] : null;
+        var samplePosition = state.hasNodes ? surfaceGraphService.nodePosition(surface, index) : [
+          surface.positions[offset],
+          surface.positions[offset + 1],
+          surface.positions[offset + 2]
+        ];
+        var x = (samplePosition[0] - state.min[0]) / state.modelScale;
+        var y = (samplePosition[1] - state.min[1]) / state.modelScale;
+        var z = (samplePosition[2] - state.min[2]) / state.modelScale;
+        var seed = state.seedValue;
+        fields.weather[index] = fractalNoise(x, y, z, seed, 11, state.weatherFrequencies);
+        fields.chips[index] = fractalNoise(x, y, z, seed, 31, state.chipFrequencies);
+        fields.corrosion[index] = fractalNoise(x, y, z, seed, 53, state.corrosionFrequencies);
+        var texelX = samplePixel % state.textureWidth;
+        var texelY = Math.floor(samplePixel / state.textureWidth);
+        fields.texelGrain[index] = latticeValue(seed, texelX, texelY, 0, 89);
+        fields.detail[index] = valueNoise3(x * 47, y * 47, z * 47, seed, 71) * 0.7 + fields.texelGrain[index] * 0.3;
+        var localPixelDensity = state.hasNodes ? Number(samplePatch.pixelDensity) : surface.pixelDensity ? Number(surface.pixelDensity[samplePixel]) : state.medianPixelDensity;
+        if (!isFinite(localPixelDensity) || localPixelDensity <= 0) localPixelDensity = state.medianPixelDensity;
+        var nodeArea = 1 / (localPixelDensity * localPixelDensity);
+        if (samplePatch && samplePatch.stepU && samplePatch.stepV) {
+          var stepU = samplePatch.stepU;
+          var stepV = samplePatch.stepV;
+          var crossX = stepU[1] * stepV[2] - stepU[2] * stepV[1];
+          var crossY = stepU[2] * stepV[0] - stepU[0] * stepV[2];
+          var crossZ = stepU[0] * stepV[1] - stepU[1] * stepV[0];
+          var geometricArea = Math.sqrt(crossX * crossX + crossY * crossY + crossZ * crossZ);
+          if (isFinite(geometricArea) && geometricArea > 0) nodeArea = geometricArea;
         }
-        return fields;
+        fields.areaRatio[index] = nodeArea * REFERENCE_PIXEL_DENSITY * REFERENCE_PIXEL_DENSITY;
+        var nodeNormal = samplePatch ? samplePatch.normal : [
+          surface.normals[offset],
+          surface.normals[offset + 1],
+          surface.normals[offset + 2]
+        ];
+        var normalKey = Math.round((nodeNormal[0] + 1) * 2) * 25 + Math.round((nodeNormal[1] + 1) * 2) * 5 + Math.round((nodeNormal[2] + 1) * 2);
+        var clockX = Math.round(samplePosition[0] * REFERENCE_PIXEL_DENSITY);
+        var clockY = Math.round(samplePosition[1] * REFERENCE_PIXEL_DENSITY);
+        var clockZ = Math.round(samplePosition[2] * REFERENCE_PIXEL_DENSITY);
+        fields.chipClock[index] = clamp(latticeValue(seed, clockX, clockY, clockZ, 101 + normalKey), 1e-7, 1 - 1e-7);
+        fields.corrosionClock[index] = clamp(latticeValue(seed, clockX, clockY, clockZ, 211 + normalKey), 1e-7, 1 - 1e-7);
+        fields.edge[index] = state.hasNodes ? graph ? graph.edgeRisk[index] : 0 : clamp(1 - surface.edgeDistance[samplePixel] * localPixelDensity / 3.5, 0, 1);
+        fields.up[index] = state.hasNodes ? clamp(samplePatch.normal[1], -1, 1) : clamp(surface.normals[offset + 1], -1, 1);
+      }
+      function buildFields(surface, seed, graph) {
+        var state = createFieldState(surface, seed);
+        for (var index = 0; index < state.count; index++) fillFieldAt(surface, state, graph, index);
+        return state.fields;
+      }
+      async function buildFieldsAsync(surface, seed, graph, shouldCancel, onProgress) {
+        var state = createFieldState(surface, seed);
+        var batchSize = 4096;
+        for (var start = 0; start < state.count; start += batchSize) {
+          if (shouldCancel && shouldCancel()) throw new Error("\u505A\u65E7\u8D34\u56FE\u751F\u6210\u5DF2\u53D6\u6D88");
+          var end = Math.min(state.count, start + batchSize);
+          for (var index = start; index < end; index++) fillFieldAt(surface, state, graph, index);
+          if (typeof onProgress === "function") onProgress(end / Math.max(state.count, 1), "\u91C7\u6837\u8868\u9762\u566A\u58F0");
+          await new Promise(function(resolve) {
+            setTimeout(resolve, 0);
+          });
+        }
+        return state.fields;
+      }
+      function spreadDistanceFor(strength, effect) {
+        var referencePixels = effect === "paintLoss" ? 1 + strength * 12 : 1 + strength * 10;
+        return referencePixels / REFERENCE_PIXEL_DENSITY;
+      }
+      function makeTraversable(surface, referencePixels) {
+        var traversable = new Uint8Array(surface.nodeCount);
+        for (var node = 0; node < surface.nodeCount; node++) {
+          var pixelOffset = surface.nodePixelIndex[node] * 4;
+          traversable[node] = referencePixels[pixelOffset + 3] === 0 ? 0 : 1;
+        }
+        return traversable;
+      }
+      function makePaintLossSeeds(fields, strength, traversable) {
+        var seeds = new Float32Array(fields.chips.length);
+        seeds.fill(-1);
+        if (!(strength > 0)) return seeds;
+        for (var node = 0; node < seeds.length; node++) {
+          if (traversable && !traversable[node]) continue;
+          var score = fields.chips[node] + (fields.texelGrain[node] - 0.5) * 0.1 + fields.edge[node] * 0.26;
+          var susceptibility = clamp(0.25 + score * 0.95 + fields.edge[node] * 0.2, 0.1, 1.8);
+          var hazard = PAINT_NUCLEATION_HAZARD * Math.pow(strength, 3) * susceptibility * (fields.areaRatio ? fields.areaRatio[node] : 1);
+          seeds[node] = exponentialEventTime(fields.chipClock ? fields.chipClock[node] : fields.texelGrain[node], hazard);
+        }
+        return seeds;
+      }
+      function makeCorrosionSeeds(fields, paintLossArrival, paintLossStrength, corrosionStrength) {
+        var seeds = new Float32Array(fields.corrosion.length);
+        seeds.fill(-1);
+        if (!(corrosionStrength > 0)) return seeds;
+        for (var node = 0; node < seeds.length; node++) {
+          var score = fields.corrosion[node] * 0.65 + fields.chips[node] * 0.25 + fields.edge[node] * 0.1 + (fields.texelGrain[node] - 0.5) * 0.06;
+          var susceptibility = clamp(0.3 + score * 1.1 + fields.edge[node] * 0.25, 0.1, 1.8);
+          var hazard = CORROSION_NUCLEATION_HAZARD * Math.pow(corrosionStrength, 3.2) * susceptibility * (fields.areaRatio ? fields.areaRatio[node] : 1);
+          var independentTime = exponentialEventTime(
+            fields.corrosionClock ? fields.corrosionClock[node] : fields.texelGrain[node],
+            hazard
+          );
+          if (independentTime >= 0) {
+            seeds[node] = RUST_ONSET + independentTime * (1 - RUST_ONSET);
+          }
+          if (paintLossStrength > 0) {
+            if (isFinite(paintLossArrival[node]) && paintLossArrival[node] >= 0 && paintLossArrival[node] <= 1) {
+              var chipRustTime = Math.min(1, Math.max(RUST_ONSET, paintLossArrival[node]) + 0.035 + (1 - corrosionStrength) * 0.1);
+              if (seeds[node] < 0 || chipRustTime < seeds[node]) seeds[node] = chipRustTime;
+            }
+          }
+        }
+        return seeds;
+      }
+      function exponentialEventTime(uniform, hazard) {
+        if (!(hazard > 0)) return -1;
+        var clock = clamp(Number(uniform), 1e-7, 1 - 1e-7);
+        var time = -Math.log(clock) / hazard;
+        return time <= 1 ? time : -1;
+      }
+      function rustAppearance(maturity, detail, strength) {
+        var rustMaturity = clamp(maturity, 0, 1);
+        var freshR = 176 + detail * 26;
+        var freshG = 96 + detail * 25;
+        var freshB = 48 + detail * 15;
+        var deepR = 70 + detail * 24;
+        var deepG = 24 + detail * 14;
+        var deepB = 12 + detail * 9;
+        return {
+          r: freshR + (deepR - freshR) * rustMaturity,
+          g: freshG + (deepG - freshG) * rustMaturity,
+          b: freshB + (deepB - freshB) * rustMaturity,
+          amount: strength * (0.15 + rustMaturity * 0.8)
+        };
+      }
+      function prepareDamageFields(surface, graph, fields, settings2, referencePixels) {
+        var traversable = makeTraversable(surface, referencePixels);
+        var paintLossSeeds = makePaintLossSeeds(fields, settings2.paintLossStrength, traversable);
+        var paintLossArrival = surfaceGraphService.computeArrivalTimes(
+          surface,
+          graph,
+          paintLossSeeds,
+          spreadDistanceFor(settings2.paintLossStrength, "paintLoss"),
+          traversable,
+          1
+        );
+        var corrosionSeeds = makeCorrosionSeeds(fields, paintLossArrival, settings2.paintLossStrength, settings2.corrosionStrength);
+        var corrosionArrival = surfaceGraphService.computeArrivalTimes(
+          surface,
+          graph,
+          corrosionSeeds,
+          spreadDistanceFor(settings2.corrosionStrength, "corrosion"),
+          traversable,
+          1
+        );
+        return { paintLossArrival, corrosionArrival };
+      }
+      async function prepareDamageFieldsAsync(surface, graph, fields, settings2, referencePixels, shouldCancel, onProgress) {
+        var traversable = makeTraversable(surface, referencePixels);
+        var paintLossSeeds = makePaintLossSeeds(fields, settings2.paintLossStrength, traversable);
+        var paintLossArrival = await surfaceGraphService.computeArrivalTimesAsync(
+          surface,
+          graph,
+          paintLossSeeds,
+          spreadDistanceFor(settings2.paintLossStrength, "paintLoss"),
+          traversable,
+          function(value) {
+            if (onProgress) onProgress(value * 0.45, "\u8BA1\u7B97\u6389\u6F06\u6269\u6563");
+          },
+          1,
+          shouldCancel
+        );
+        var corrosionSeeds = makeCorrosionSeeds(fields, paintLossArrival, settings2.paintLossStrength, settings2.corrosionStrength);
+        var corrosionArrival = await surfaceGraphService.computeArrivalTimesAsync(
+          surface,
+          graph,
+          corrosionSeeds,
+          spreadDistanceFor(settings2.corrosionStrength, "corrosion"),
+          traversable,
+          function(value) {
+            if (onProgress) onProgress(0.45 + value * 0.55, "\u8BA1\u7B97\u9508\u8680\u6269\u6563");
+          },
+          1,
+          shouldCancel
+        );
+        return { paintLossArrival, corrosionArrival };
       }
       function validateSources(sources, surface) {
         var list = sources || [];
+        var pixelCount = Number(surface.width) * Number(surface.height);
         list.forEach(function(source) {
-          if (!source || source.width * source.height !== surface.mask.length) {
+          if (!source || source.width * source.height !== pixelCount) {
             throw new Error("\u6E90\u6D82\u88C5\u5C3A\u5BF8\u4E0E\u8868\u9762\u91C7\u6837\u5C3A\u5BF8\u4E0D\u4E00\u81F4");
           }
           if (!source.data || source.data.length !== source.width * source.height * 4) {
@@ -30442,19 +31354,31 @@
         });
         return list;
       }
-      function generateStage(sourcePixels, surface, fields, settings2, stage) {
-        var count = surface.mask.length;
-        var output = new Uint8ClampedArray(sourcePixels.length);
+      function countAlphaMismatches(reference, source) {
+        var count = 0;
+        for (var offset = 3; offset < reference.data.length; offset += 4) {
+          if (reference.data[offset] !== source.data[offset]) count++;
+        }
+        return count;
+      }
+      function generateStage(sourcePixels, surface, fields, settings2, stage, damage, startNode, endNode, output) {
+        var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.outputWinnerNode);
+        var count = hasNodes ? surface.nodeCount : surface.mask.length;
+        output = output || new Uint8ClampedArray(sourcePixels.length);
+        var start = Number.isInteger(startNode) ? startNode : 0;
+        var end = Number.isInteger(endNode) ? Math.min(endNode, count) : count;
         var progress = stage / STAGE_COUNT;
         var weathering = settings2.weatheringStrength;
         var paintLoss = settings2.paintLossStrength;
         var corrosion = settings2.corrosionStrength;
-        var rustProgress = clamp((progress - 0.12) / 0.88, 0, 1);
+        var rustProgress = progress;
         var coveredPixels = 0;
-        for (var i = 0; i < count; i++) {
-          var pixelOffset = i * 4;
+        for (var i = start; i < end; i++) {
+          var pixelIndex = hasNodes ? surface.nodePixelIndex[i] : i;
+          if (hasNodes && surface.outputWinnerNode[pixelIndex] !== i) continue;
+          var pixelOffset = pixelIndex * 4;
           var alpha = sourcePixels[pixelOffset + 3];
-          if (!surface.mask[i] || alpha === 0) continue;
+          if (!hasNodes && !surface.mask[i] || alpha === 0) continue;
           var originalR = sourcePixels[pixelOffset];
           var originalG = sourcePixels[pixelOffset + 1];
           var originalB = sourcePixels[pixelOffset + 2];
@@ -30478,9 +31402,10 @@
           }
           var chipScore = fields.chips[i] + (fields.texelGrain[i] - 0.5) * 0.1 + fields.edge[i] * 0.22;
           var chipThreshold = 1.04 - paintLoss * progress * 0.78;
-          if (paintLoss > 0 && chipScore > chipThreshold) {
+          var chipActive = damage ? paintLoss > 0 && damage.paintLossArrival[i] <= progress : paintLoss > 0 && chipScore > chipThreshold;
+          if (chipActive) {
             effectActive = true;
-            var chipAge = clamp((chipScore - chipThreshold) / Math.max(0.12, 1.45 - chipThreshold), 0, 1);
+            var chipAge = damage ? clamp((progress - damage.paintLossArrival[i]) / Math.max(0.08, 1 - damage.paintLossArrival[i]), 0, 1) : clamp((chipScore - chipThreshold) / Math.max(0.12, 1.45 - chipThreshold), 0, 1);
             var metal = 183 + fields.detail[i] * 43;
             var metalR = metal + 9;
             var metalG = metal + 13;
@@ -30493,16 +31418,14 @@
           if (corrosion > 0 && rustProgress > 0) {
             var rustScore = fields.corrosion[i] * 0.62 + fields.chips[i] * 0.3 + (fields.texelGrain[i] - 0.5) * 0.08 + fields.edge[i] * 0.1;
             var rustThreshold = 0.98 - corrosion * rustProgress * 0.68;
-            if (rustScore > rustThreshold) {
+            var rustActive = damage ? damage.corrosionArrival[i] <= progress : rustScore > rustThreshold;
+            if (rustActive) {
               effectActive = true;
-              var rustAge = clamp((rustScore - rustThreshold) / Math.max(0.12, 1.2 - rustThreshold), 0, 1);
-              var rustR = 105 + fields.detail[i] * 78;
-              var rustG = 39 + fields.detail[i] * 47;
-              var rustB = 18 + fields.detail[i] * 29;
-              var rustAmount = corrosion * (0.58 + rustAge * 0.38);
-              r += (rustR - r) * rustAmount;
-              g += (rustG - g) * rustAmount;
-              b += (rustB - b) * rustAmount;
+              var rustMaturity = damage ? clamp((progress - damage.corrosionArrival[i]) / RUST_MATURATION_DURATION, 0, 1) : clamp((rustScore - rustThreshold) / Math.max(0.12, 1.2 - rustThreshold), 0, 1);
+              var appearance = rustAppearance(rustMaturity, fields.detail[i], corrosion);
+              r += (appearance.r - r) * appearance.amount;
+              g += (appearance.g - g) * appearance.amount;
+              b += (appearance.b - b) * appearance.amount;
             }
           }
           r = Math.round(clamp(r, 0, 255));
@@ -30521,9 +31444,41 @@
           coveredPixels
         };
       }
+      async function generateStageAsync(sourcePixels, surface, fields, settings2, stage, damage, onProgress, sourceName, shouldCancel) {
+        var count = surface.nodeCount && surface.nodePixelIndex ? surface.nodeCount : surface.mask.length;
+        var output = new Uint8ClampedArray(sourcePixels.length);
+        var coveredPixels = 0;
+        var batchSize = 16384;
+        for (var start = 0; start < count; start += batchSize) {
+          if (shouldCancel && shouldCancel()) throw new Error("\u505A\u65E7\u8D34\u56FE\u751F\u6210\u5DF2\u53D6\u6D88");
+          var result = generateStage(
+            sourcePixels,
+            surface,
+            fields,
+            settings2,
+            stage,
+            damage,
+            start,
+            Math.min(count, start + batchSize),
+            output
+          );
+          coveredPixels += result.coveredPixels;
+          if (typeof onProgress === "function") {
+            onProgress(
+              (stage - 1 + Math.min(start + batchSize, count) / Math.max(count, 1)) / STAGE_COUNT,
+              sourceName,
+              stage
+            );
+          }
+          await new Promise(function(resolve) {
+            setTimeout(resolve, 0);
+          });
+        }
+        return { stage, data: output, coveredPixels };
+      }
       function generateAgingStages(sources, surface, options) {
         options = options || {};
-        if (!surface || !surface.mask || !surface.positions || !surface.bounds) {
+        if (!surface || !surface.mask || !surface.positions && !surface.nodePixelIndex || !surface.bounds) {
           throw new Error("\u7F3A\u5C11\u6709\u6548\u7684\u6A21\u578B\u8868\u9762\u91C7\u6837\u6570\u636E");
         }
         var settings2 = {
@@ -30536,16 +31491,23 @@
           throw new Error("\u81F3\u5C11\u5C06\u4E00\u9879\u505A\u65E7\u5F3A\u5EA6\u8BBE\u4E3A\u5927\u4E8E 0");
         }
         var sourceList = validateSources(sources, surface);
-        var fields = buildFields(surface, settings2.seed);
+        var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.patches);
+        if (surface.nodeCount > (surface.surfaceNodeLimit || 1048576)) {
+          throw new Error("\u6A21\u578B\u8868\u9762\u50CF\u7D20\u5B9E\u4F8B\u8D85\u8FC7\u751F\u6210\u4E0A\u9650\uFF1B\u8BF7\u51CF\u5C11\u91CD\u53E0 UV \u9762\u6216\u964D\u4F4E\u8D34\u56FE\u5206\u8FA8\u7387\u3002");
+        }
+        var graph = hasNodes && (settings2.paintLossStrength > 0 || settings2.corrosionStrength > 0) ? surfaceGraphService.buildSurfaceGraph(surface) : null;
+        var fields = buildFields(surface, settings2.seed, graph);
+        var damage = graph ? prepareDamageFields(surface, graph, fields, settings2, sourceList[0].data) : null;
         return sourceList.map(function(source) {
           var stages = [];
           for (var stage = 1; stage <= STAGE_COUNT; stage++) {
-            stages.push(generateStage(source.data, surface, fields, settings2, stage));
+            stages.push(generateStage(source.data, surface, fields, settings2, stage, damage));
           }
           return {
             sourceUuid: source.uuid,
             sourceName: source.name || "",
             sourceFolder: source.folder || "",
+            alphaMismatchPixels: countAlphaMismatches(sourceList[0], source),
             width: source.width,
             height: source.height,
             stages
@@ -30554,7 +31516,7 @@
       }
       async function generateAgingStagesAsync(sources, surface, options, onProgress) {
         options = options || {};
-        if (!surface || !surface.mask || !surface.positions || !surface.bounds) {
+        if (!surface || !surface.mask || !surface.positions && !surface.nodePixelIndex || !surface.bounds) {
           throw new Error("\u7F3A\u5C11\u6709\u6548\u7684\u6A21\u578B\u8868\u9762\u91C7\u6837\u6570\u636E");
         }
         var settings2 = {
@@ -30567,7 +31529,27 @@
           throw new Error("\u81F3\u5C11\u5C06\u4E00\u9879\u505A\u65E7\u5F3A\u5EA6\u8BBE\u4E3A\u5927\u4E8E 0");
         }
         var sourceList = validateSources(sources, surface);
-        var fields = buildFields(surface, settings2.seed);
+        var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.patches);
+        if (surface.nodeCount > (surface.surfaceNodeLimit || 1048576)) {
+          throw new Error("\u6A21\u578B\u8868\u9762\u50CF\u7D20\u5B9E\u4F8B\u8D85\u8FC7\u751F\u6210\u4E0A\u9650\uFF1B\u8BF7\u51CF\u5C11\u91CD\u53E0 UV \u9762\u6216\u964D\u4F4E\u8D34\u56FE\u5206\u8FA8\u7387\u3002");
+        }
+        var shouldCancel = typeof options.shouldCancel === "function" ? options.shouldCancel : null;
+        var graph = hasNodes && (settings2.paintLossStrength > 0 || settings2.corrosionStrength > 0) ? surfaceGraphService.buildSurfaceGraph(surface) : null;
+        if (shouldCancel && shouldCancel()) throw new Error("\u505A\u65E7\u8D34\u56FE\u751F\u6210\u5DF2\u53D6\u6D88");
+        var fields = await buildFieldsAsync(surface, settings2.seed, graph, shouldCancel, function(value, message) {
+          if (typeof onProgress === "function") onProgress(0.02 + value * 0.18, message);
+        });
+        var damage = graph ? await prepareDamageFieldsAsync(
+          surface,
+          graph,
+          fields,
+          settings2,
+          sourceList[0].data,
+          shouldCancel,
+          function(value, message) {
+            if (typeof onProgress === "function") onProgress(0.2 + value * 0.3, message);
+          }
+        ) : null;
         var results = [];
         var sourcesList = sourceList;
         var total = sourcesList.length * STAGE_COUNT;
@@ -30576,17 +31558,28 @@
           var source = sourcesList[sourceIndex];
           var stages = [];
           for (var stage = 1; stage <= STAGE_COUNT; stage++) {
-            stages.push(generateStage(source.data, surface, fields, settings2, stage));
+            stages.push(await generateStageAsync(
+              source.data,
+              surface,
+              fields,
+              settings2,
+              stage,
+              damage,
+              function(stageProgress, stageName, stageNumber) {
+                if (typeof onProgress !== "function") return;
+                var finished = sourceIndex * STAGE_COUNT + stageProgress * STAGE_COUNT;
+                onProgress(0.2 + finished / total * 0.8, stageName, stageNumber);
+              },
+              source.name,
+              shouldCancel
+            ));
             completed++;
-            if (typeof onProgress === "function") onProgress(completed / total, source.name, stage);
-            await new Promise(function(resolve) {
-              setTimeout(resolve, 0);
-            });
           }
           results.push({
             sourceUuid: source.uuid,
             sourceName: source.name || "",
             sourceFolder: source.folder || "",
+            alphaMismatchPixels: countAlphaMismatches(sourceList[0], source),
             width: source.width,
             height: source.height,
             stages
@@ -30604,9 +31597,17 @@
           valueNoise3,
           fractalNoise,
           buildFields,
+          buildFieldsAsync,
+          prepareDamageFields,
+          makePaintLossSeeds,
+          makeCorrosionSeeds,
+          rustAppearance,
+          spreadDistanceFor,
           validateSources,
           pixelWavelengthFrequencies,
-          generateStage
+          generateStage,
+          generateStageAsync,
+          countAlphaMismatches
         }
       };
     }
@@ -31362,13 +32363,16 @@
         status.style.minWidth = "320px";
         status.style.padding = "8px 2px";
         status.textContent = "\u6B63\u5728\u8BA1\u7B97\u6A21\u578B\u8868\u9762\u635F\u4F24\u573A\u2026";
+        var cancelled = false;
         var dialog = new Dialog({
           id: "mm_aging_texture_progress",
           title: "\u6B63\u5728\u751F\u6210\u505A\u65E7\u8D34\u56FE",
           lines: [status],
-          buttons: ["\u751F\u6210\u4E2D\u2026"],
+          buttons: ["\u53D6\u6D88"],
           progress_bar: { progress: 0 },
           onButton: function() {
+            cancelled = true;
+            dialog.hide();
             return false;
           }
         });
@@ -31377,7 +32381,10 @@
           dialog,
           setProgress: function(progress, sourceName, stage) {
             if (dialog.progress_bar) dialog.progress_bar.setProgress(progress);
-            status.textContent = (sourceName || "") + " \xB7 \u9636\u6BB5 " + stage + "/16";
+            status.textContent = stage ? (sourceName || "") + " \xB7 \u9636\u6BB5 " + stage + "/16" : sourceName || "\u6B63\u5728\u8BA1\u7B97\u6A21\u578B\u8868\u9762\u635F\u4F24\u573A\u2026";
+          },
+          isCancelled: function() {
+            return cancelled;
           }
         };
       }
@@ -31477,6 +32484,23 @@
         }).length;
         previewNote.textContent = boundSourceCount < results.length ? "\u622A\u56FE\u663E\u793A\u5F53\u524D\u6A21\u578B\u4E2D\u5DF2\u7ED1\u5B9A\u7684 " + boundSourceCount + " \u5F20\u6240\u9009\u6E90\u6D82\u88C5\uFF1B\u672A\u7ED1\u5B9A\u7684\u66FF\u6362\u6D82\u88C5\u4ECD\u4F1A\u751F\u6210\u8D34\u56FE\u3002" : "\u622A\u56FE\u4F7F\u7528\u7B49\u8DDD\u89C6\u89D2\uFF1B\u505A\u65E7\u6548\u679C\u901A\u8FC7 Blockbench \u539F\u751F\u8D34\u56FE\u56FE\u5C42\u4E34\u65F6\u53E0\u52A0\uFF0C\u6A21\u578B UV \u4E0E\u6E90\u8D34\u56FE\u7ED1\u5B9A\u4FDD\u6301\u4E0D\u53D8\u3002";
         root.appendChild(previewNote);
+        var alphaMismatchSources = results.filter(function(result) {
+          return result.alphaMismatchPixels > 0;
+        });
+        if (alphaMismatchSources.length) {
+          var alphaWarning = document.createElement("div");
+          alphaWarning.style.color = "var(--color-warning, #e0b14d)";
+          alphaWarning.style.marginBottom = "10px";
+          alphaWarning.textContent = alphaMismatchSources.length + " \u5F20\u66FF\u6362\u6D82\u88C5\u7684\u900F\u660E\u533A\u57DF\u4E0E\u7B2C\u4E00\u5F20\u6E90\u6D82\u88C5\u4E0D\u540C\uFF1B\u4F20\u64AD\u5C4F\u969C\u6309\u7B2C\u4E00\u5F20\u6E90\u6D82\u88C5\u8BA1\u7B97\u3002\u66FF\u6362\u6D82\u88C5\u4ECD\u6309\u81EA\u8EAB alpha \u4FDD\u7559\u900F\u660E\u50CF\u7D20\u3002";
+          root.appendChild(alphaWarning);
+        }
+        if (surface.occlusionChecked === false) {
+          var occlusionWarning = document.createElement("div");
+          occlusionWarning.style.color = "var(--color-warning, #e0b14d)";
+          occlusionWarning.style.marginBottom = "10px";
+          occlusionWarning.textContent = "\u672C\u6B21\u672A\u68C0\u6D4B\u88AB\u5176\u4ED6\u51E0\u4F55\u906E\u6321\u7684\u5185\u90E8\u9762\u3002\u6A21\u578B\u82E5\u6709\u91CD\u53E0\u6216\u57CB\u5165 Cube\uFF0C\u5185\u90E8\u68F1\u8FB9\u4E5F\u53EF\u80FD\u5F71\u54CD\u635F\u4F24\u5206\u5E03\uFF1B\u8BF7\u68C0\u67E5\u8F7D\u5177\u622A\u56FE\u9884\u89C8\u3002";
+          root.appendChild(occlusionWarning);
+        }
         if (surface.overlapTexels) {
           var overlapWarning = document.createElement("div");
           overlapWarning.style.color = "var(--color-warning, #e0b14d)";
@@ -31551,7 +32575,8 @@
         var analysis = projectService.analyzeTargets(input.sources);
         if (analysis.conflicts.length) throw new Error(analysis.conflicts.join("\n"));
         var progress = progressDialog();
-        generator.generateAgingStagesAsync(sources, surface, input.settings, progress.setProgress).then(function(results) {
+        var generationSettings = Object.assign({}, input.settings, { shouldCancel: progress.isCancelled });
+        generator.generateAgingStagesAsync(sources, surface, generationSettings, progress.setProgress).then(function(results) {
           progress.dialog.hide();
           var modelPreviews = [];
           var modelPreviewError = "";
@@ -31564,6 +32589,7 @@
           showPreviewDialog(results, input.settings, surface, analysis, modelPreviews, modelPreviewError);
         }).catch(function(e) {
           progress.dialog.hide();
+          if (progress.isCancelled()) return;
           log2.error("\u751F\u6210\u505A\u65E7\u8D34\u56FE\u5931\u8D25", e);
           showToast2("\u751F\u6210\u5931\u8D25: " + (e && e.message ? e.message : String(e)), "error", 7e3);
         });

@@ -8,6 +8,7 @@ var DIRECTIONS = {
     up: [0, 1, 0],
     down: [0, -1, 0],
 };
+var MAX_SURFACE_NODE_COUNT = 1048576;
 
 function textureOf(face) {
     try {
@@ -155,16 +156,27 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
             if (!face || face.enabled === false) return;
             var faceTexture = textureOf(face);
             var faceTextureId = textureUuid(faceTexture);
-            if (!sourceIds[faceTextureId]) return;
             if (typeof face.UVToLocal !== 'function' || !Array.isArray(face.uv) || face.uv.length < 4) {
-                throw new Error('Cube 面缺少 UV 到模型坐标的映射接口: ' + (cube.name || '?') + ' / ' + key);
+                if (sourceIds[faceTextureId]) {
+                    throw new Error('Cube 面缺少 UV 到模型坐标的映射接口: ' + (cube.name || '?') + ' / ' + key);
+                }
+                return;
             }
             var isExcluded = !!excluded[String(face.material_name || '').trim()];
-            if (!isExcluded) {
+            var selected = !!sourceIds[faceTextureId];
+            if (selected && !isExcluded) {
                 mappedSourceIds[faceTextureId] = true;
                 eligibleFaceCount++;
             }
-            faceRecords.push({ cube: cube, face: face, texture: faceTexture, key: key, excluded: isExcluded });
+            faceRecords.push({
+                cube: cube,
+                face: face,
+                texture: faceTexture,
+                key: key,
+                selected: selected,
+                excluded: isExcluded,
+                eligible: selected && !isExcluded,
+            });
         });
     });
 
@@ -173,102 +185,247 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
     }
 
     var count = width * height;
-    var mask = new Uint8Array(count);
-    var seenFaceMasks = Object.create(null);
-    var positions = new Float32Array(count * 3);
-    var normals = new Float32Array(count * 3);
-    var edgeDistance = new Float32Array(count);
-    var pixelDensity = new Float32Array(count);
-    var min = [Infinity, Infinity, Infinity];
-    var max = [-Infinity, -Infinity, -Infinity];
-    var mappedTexels = 0;
-    var duplicateTexels = 0;
-    var overlapTexels = 0;
-
+    var plans = [];
+    var nodeCount = 0;
+    var updatedCubes = typeof WeakSet === 'function' ? new WeakSet() : null;
     faceRecords.forEach(function (record) {
-        var cube = record.cube;
-        var face = record.face;
         var texture = record.texture;
-        var textureId = textureUuid(texture);
-        if (!seenFaceMasks[textureId]) seenFaceMasks[textureId] = new Uint8Array(count);
-        var seenFaceMask = seenFaceMasks[textureId];
-        var uvWidth = uvResolution(texture, 'x');
-        var uvHeight = uvResolution(texture, 'y');
+        var face = record.face;
         var uv = face.uv.map(Number);
         var du = uv[2] - uv[0];
         var dv = uv[3] - uv[1];
         if (!isFinite(du) || !isFinite(dv) || Math.abs(du) < 1e-8 || Math.abs(dv) < 1e-8) return;
 
-        var xScale = width / uvWidth;
-        var yScale = height / uvHeight;
-        var xStart = Math.max(0, Math.floor(Math.min(uv[0], uv[2]) * xScale));
-        var xEnd = Math.min(width, Math.ceil(Math.max(uv[0], uv[2]) * xScale));
-        var yStart = Math.max(0, Math.floor(Math.min(uv[1], uv[3]) * yScale));
-        var yEnd = Math.min(height, Math.ceil(Math.max(uv[1], uv[3]) * yScale));
-        if (xStart >= xEnd || yStart >= yEnd) return;
-
-        var normal = null;
-        var faceWidth = 0;
-        var faceHeight = 0;
-        var facePixelDensity = 0;
-        if (!record.excluded) {
-            if (cube.mesh && typeof cube.mesh.updateWorldMatrix === 'function') cube.mesh.updateWorldMatrix(true, false);
-            else if (cube.mesh && typeof cube.mesh.updateMatrixWorld === 'function') cube.mesh.updateMatrixWorld(true);
-            normal = worldNormal(cube, face.direction);
-            var corner00 = localPointToWorld(cube, face.UVToLocal([0, 0]));
-            var corner10 = localPointToWorld(cube, face.UVToLocal([1, 0]));
-            var corner01 = localPointToWorld(cube, face.UVToLocal([0, 1]));
-            faceWidth = vectorDistance(corner00, corner10);
-            faceHeight = vectorDistance(corner00, corner01);
-            var densityU = Math.abs(du) * xScale / faceWidth;
-            var densityV = Math.abs(dv) * yScale / faceHeight;
-            if (isFinite(densityU) && densityU > 0 && isFinite(densityV) && densityV > 0) {
-                facePixelDensity = Math.sqrt(densityU * densityV);
+        var xSamples = [];
+        var ySamples = [];
+        var xScale = 0;
+        var yScale = 0;
+        if (record.selected) {
+            var uvWidth = uvResolution(texture, 'x');
+            var uvHeight = uvResolution(texture, 'y');
+            xScale = width / uvWidth;
+            yScale = height / uvHeight;
+            var xStart = Math.max(0, Math.floor(Math.min(uv[0], uv[2]) * xScale));
+            var xEnd = Math.min(width, Math.ceil(Math.max(uv[0], uv[2]) * xScale));
+            var yStart = Math.max(0, Math.floor(Math.min(uv[1], uv[3]) * yScale));
+            var yEnd = Math.min(height, Math.ceil(Math.max(uv[1], uv[3]) * yScale));
+            for (var x = xStart; x < xEnd; x++) {
+                var u = ((x + 0.5) / xScale - uv[0]) / du;
+                if (u >= 0 && u <= 1) xSamples.push({ pixel: x, coordinate: u });
             }
+            for (var y = yStart; y < yEnd; y++) {
+                var v = ((y + 0.5) / yScale - uv[1]) / dv;
+                if (v >= 0 && v <= 1) ySamples.push({ pixel: y, coordinate: v });
+            }
+            if (!xSamples.length || !ySamples.length) return;
         }
 
-        for (var y = yStart; y < yEnd; y++) {
-            var uvY = (y + 0.5) / yScale;
-            var v = (uvY - uv[1]) / dv;
-            if (v < 0 || v > 1) continue;
-            for (var x = xStart; x < xEnd; x++) {
-                var uvX = (x + 0.5) / xScale;
-                var u = (uvX - uv[0]) / du;
-                if (u < 0 || u > 1) continue;
-                var index = y * width + x;
-                if (seenFaceMask[index] === 1) {
-                    overlapTexels++;
-                    seenFaceMask[index] = 2;
-                } else if (!seenFaceMask[index]) {
-                    seenFaceMask[index] = 1;
-                }
-                if (record.excluded) continue;
+        var plan = {
+            record: record,
+            uv: uv,
+            du: du,
+            dv: dv,
+            xSamples: xSamples,
+            ySamples: ySamples,
+            width: xSamples.length,
+            height: ySamples.length,
+            xScale: xScale,
+            yScale: yScale,
+        };
 
-                var point = localPointToWorld(cube, face.UVToLocal([u, v]));
+        var cube = record.cube;
+        if (!updatedCubes || !updatedCubes.has(cube)) {
+            if (cube.mesh && typeof cube.mesh.updateWorldMatrix === 'function') cube.mesh.updateWorldMatrix(true, false);
+            else if (cube.mesh && typeof cube.mesh.updateMatrixWorld === 'function') cube.mesh.updateMatrixWorld(true);
+            if (updatedCubes) updatedCubes.add(cube);
+        }
+        var corners = [
+            localPointToWorld(cube, face.UVToLocal([0, 0])),
+            localPointToWorld(cube, face.UVToLocal([1, 0])),
+            localPointToWorld(cube, face.UVToLocal([1, 1])),
+            localPointToWorld(cube, face.UVToLocal([0, 1])),
+        ];
+        var center = [0, 1, 2].map(function (axis) {
+            return (corners[0][axis] + corners[1][axis] + corners[2][axis] + corners[3][axis]) / 4;
+        });
+        var faceWidth = vectorDistance(corners[0], corners[1]);
+        var faceHeight = vectorDistance(corners[0], corners[3]);
+        var densityU = record.selected ? Math.abs(du) * xScale / faceWidth : 0;
+        var densityV = record.selected ? Math.abs(dv) * yScale / faceHeight : 0;
+        plan.normal = worldNormal(cube, face.direction);
+        plan.corners = corners;
+        plan.center = center;
+        plan.faceWidth = faceWidth;
+        plan.faceHeight = faceHeight;
+        var alongU = [corners[1][0] - corners[0][0], corners[1][1] - corners[0][1], corners[1][2] - corners[0][2]];
+        var alongV = [corners[3][0] - corners[0][0], corners[3][1] - corners[0][1], corners[3][2] - corners[0][2]];
+        var firstU = xSamples.length ? xSamples[0].coordinate : 0;
+        var firstV = ySamples.length ? ySamples[0].coordinate : 0;
+        plan.origin = [0, 1, 2].map(function (axis) {
+            return corners[0][axis] + alongU[axis] * firstU + alongV[axis] * firstV;
+        });
+        plan.stepU = record.selected ? alongU.map(function (value) { return value / (du * xScale); }) : [0, 0, 0];
+        plan.stepV = record.selected ? alongV.map(function (value) { return value / (dv * yScale); }) : [0, 0, 0];
+        plan.pixelDensity = isFinite(densityU) && densityU > 0 && isFinite(densityV) && densityV > 0
+            ? Math.sqrt(densityU * densityV) : 0;
+        if (record.eligible) {
+            nodeCount += plan.width * plan.height;
+            if (nodeCount > MAX_SURFACE_NODE_COUNT) {
+                throw new Error('模型表面像素实例超过首版 ' + MAX_SURFACE_NODE_COUNT.toLocaleString()
+                    + ' 上限；当前 UV incidence 至少达到 ' + nodeCount.toLocaleString()
+                    + '。请减少重叠 UV 面或降低贴图分辨率。');
+            }
+        }
+        plans.push(plan);
+    });
+
+    var mask = new Uint8Array(count);
+    var positions = new Float32Array(count * 3);
+    var normals = new Float32Array(count * 3);
+    var edgeDistance = new Float32Array(count);
+    var pixelDensity = new Float32Array(count);
+    var outputWinnerNode = new Int32Array(count);
+    outputWinnerNode.fill(-1);
+    var nodePixelIndex = new Uint32Array(nodeCount);
+    var nodePatch = new Uint32Array(nodeCount);
+    var patches = [];
+    var min = [Infinity, Infinity, Infinity];
+    var max = [-Infinity, -Infinity, -Infinity];
+    var mappedTexels = 0;
+    var duplicateTexels = 0;
+    var overlapTexels = 0;
+    var nextNode = 0;
+    var plansByTexture = Object.create(null);
+    plans.forEach(function (plan) {
+        if (!plan.record.selected) return;
+        var textureId = textureUuid(plan.record.texture);
+        if (!plansByTexture[textureId]) plansByTexture[textureId] = [];
+        plansByTexture[textureId].push(plan);
+    });
+    Object.keys(plansByTexture).forEach(function (textureId) {
+        var seenFaceMask = new Uint8Array(count);
+        plansByTexture[textureId].forEach(function (plan) {
+            plan.ySamples.forEach(function (ySample) {
+                plan.xSamples.forEach(function (xSample) {
+                    var pixel = ySample.pixel * width + xSample.pixel;
+                    if (seenFaceMask[pixel] === 1) {
+                        overlapTexels++;
+                        seenFaceMask[pixel] = 2;
+                    } else if (!seenFaceMask[pixel]) {
+                        seenFaceMask[pixel] = 1;
+                    }
+                });
+            });
+        });
+    });
+
+    plans.forEach(function (plan) {
+        var record = plan.record;
+        var grid = null;
+        var nodeStart = -1;
+        if (record.eligible) {
+            grid = new Int32Array(plan.width * plan.height);
+            grid.fill(-1);
+            nodeStart = nextNode;
+        }
+        var patch = {
+            nodeStart: nodeStart,
+            nodeCount: record.eligible ? plan.width * plan.height : 0,
+            width: plan.width,
+            height: plan.height,
+            grid: grid,
+            eligible: record.eligible,
+            selected: record.selected,
+            excluded: record.excluded,
+            center: plan.center,
+            normal: plan.normal,
+            pixelDensity: plan.pixelDensity,
+            corners: plan.corners,
+            origin: plan.origin,
+            stepU: plan.stepU,
+            stepV: plan.stepV,
+            edges: [],
+            label: (record.cube.name || '?') + ' / ' + record.key,
+        };
+        var patchIndex = patches.length;
+        patches.push(patch);
+
+        plan.ySamples.forEach(function (ySample, localY) {
+            plan.xSamples.forEach(function (xSample, localX) {
+                var index = ySample.pixel * width + xSample.pixel;
+                if (!record.eligible) return;
+
+                var point = localPointToWorld(record.cube, record.face.UVToLocal([xSample.coordinate, ySample.coordinate]));
                 if (mask[index]) {
-                    var previousOffset = index * 3;
-                    var previousPoint = [positions[previousOffset], positions[previousOffset + 1], positions[previousOffset + 2]];
-                    var previousNormal = [normals[previousOffset], normals[previousOffset + 1], normals[previousOffset + 2]];
-                    var normalDot = previousNormal[0] * normal[0] + previousNormal[1] * normal[1] + previousNormal[2] * normal[2];
+                    var previousNode = outputWinnerNode[index];
+                    var previousPatch = patches[nodePatch[previousNode]];
+                    var previousLocal = previousNode - previousPatch.nodeStart;
+                    var previousX = previousLocal % previousPatch.width;
+                    var previousY = Math.floor(previousLocal / previousPatch.width);
+                    var previousPoint = [
+                        previousPatch.origin[0] + previousPatch.stepU[0] * previousX + previousPatch.stepV[0] * previousY,
+                        previousPatch.origin[1] + previousPatch.stepU[1] * previousX + previousPatch.stepV[1] * previousY,
+                        previousPatch.origin[2] + previousPatch.stepU[2] * previousX + previousPatch.stepV[2] * previousY,
+                    ];
+                    var previousNormal = previousPatch.normal;
+                    var normalDot = previousNormal[0] * patch.normal[0] + previousNormal[1] * patch.normal[1] + previousNormal[2] * patch.normal[2];
                     if (vectorDistance(previousPoint, point) <= 0.05 && normalDot >= 0.98) duplicateTexels++;
                 } else {
                     mappedTexels++;
                 }
+
+                var nodeId = nextNode++;
+                patch.grid[localY * patch.width + localX] = nodeId;
+                nodePatch[nodeId] = patchIndex;
+                nodePixelIndex[nodeId] = index;
+                outputWinnerNode[index] = nodeId;
+
                 mask[index] = 1;
-                var offset = index * 3;
-                positions[offset] = point[0];
-                positions[offset + 1] = point[1];
-                positions[offset + 2] = point[2];
-                normals[offset] = normal[0];
-                normals[offset + 1] = normal[1];
-                normals[offset + 2] = normal[2];
-                edgeDistance[index] = Math.min(u * faceWidth, (1 - u) * faceWidth, v * faceHeight, (1 - v) * faceHeight);
-                pixelDensity[index] = facePixelDensity;
+                var pixelOffset = index * 3;
+                positions[pixelOffset] = point[0];
+                positions[pixelOffset + 1] = point[1];
+                positions[pixelOffset + 2] = point[2];
+                normals[pixelOffset] = patch.normal[0];
+                normals[pixelOffset + 1] = patch.normal[1];
+                normals[pixelOffset + 2] = patch.normal[2];
+                edgeDistance[index] = Math.min(
+                    xSample.coordinate * plan.faceWidth,
+                    (1 - xSample.coordinate) * plan.faceWidth,
+                    ySample.coordinate * plan.faceHeight,
+                    (1 - ySample.coordinate) * plan.faceHeight,
+                );
+                pixelDensity[index] = patch.pixelDensity;
                 for (var axis = 0; axis < 3; axis++) {
                     min[axis] = Math.min(min[axis], point[axis]);
                     max[axis] = Math.max(max[axis], point[axis]);
                 }
+            });
+        });
+
+        {
+            var corners = patch.corners;
+            var u0X = plan.du > 0 ? 0 : Math.max(0, patch.width - 1);
+            var u1X = plan.du > 0 ? Math.max(0, patch.width - 1) : 0;
+            var v0Y = plan.dv > 0 ? 0 : Math.max(0, patch.height - 1);
+            var v1Y = plan.dv > 0 ? Math.max(0, patch.height - 1) : 0;
+            function nodesAtX(x) {
+                var values = [];
+                if (!patch.grid) return values;
+                for (var y = 0; y < patch.height; y++) values.push(patch.grid[y * patch.width + x]);
+                return values;
             }
+            function nodesAtY(y) {
+                var values = [];
+                if (!patch.grid) return values;
+                for (var x = 0; x < patch.width; x++) values.push(patch.grid[y * patch.width + x]);
+                return values;
+            }
+            patch.edges = [
+                { a: corners[0], b: corners[3], nodes: nodesAtX(u0X) },
+                { a: corners[1], b: corners[2], nodes: nodesAtX(u1X) },
+                { a: corners[0], b: corners[1], nodes: nodesAtY(v0Y) },
+                { a: corners[3], b: corners[2], nodes: nodesAtY(v1Y) },
+            ];
         }
     });
 
@@ -276,13 +433,23 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
     if (!isFinite(min[0])) throw new Error('无法计算模型表面范围');
 
     var densitySamples = [];
-    for (var densityIndex = 0; densityIndex < count; densityIndex++) {
-        if (mask[densityIndex] && pixelDensity[densityIndex] > 0) densitySamples.push(pixelDensity[densityIndex]);
+    var densityStride = Math.max(1, Math.ceil(count / 65536));
+    for (var densityIndex = 0; densityIndex < count; densityIndex += densityStride) {
+        var winnerNode = outputWinnerNode[densityIndex];
+        if (winnerNode >= 0) {
+            var winnerPatch = patches[nodePatch[winnerNode]];
+            if (winnerPatch.pixelDensity > 0) densitySamples.push(winnerPatch.pixelDensity);
+        }
     }
 
     return {
         width: width,
         height: height,
+        nodeCount: nodeCount,
+        nodePixelIndex: nodePixelIndex,
+        nodePatch: nodePatch,
+        outputWinnerNode: outputWinnerNode,
+        patches: patches,
         mask: mask,
         positions: positions,
         normals: normals,
@@ -297,6 +464,8 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
         overlapTexels: overlapTexels,
         faceCount: eligibleFaceCount,
         referenceTextureIds: Object.keys(mappedSourceIds),
+        occlusionChecked: false,
+        surfaceNodeLimit: MAX_SURFACE_NODE_COUNT,
     };
 }
 

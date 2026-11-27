@@ -1,0 +1,571 @@
+'use strict';
+
+var MAX_EDGE_PAIR_CHECKS = 1000000;
+var MAX_EDGE_CANDIDATE_PAIRS = 250000;
+var MAX_EDGE_MATCHES = 50000;
+var MAX_SEAM_LINKS = 1000000;
+
+function distance3(a, b) {
+    var x = a[0] - b[0];
+    var y = a[1] - b[1];
+    var z = a[2] - b[2];
+    return Math.sqrt(x * x + y * y + z * z);
+}
+
+function dot3(a, b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function cross3(a, b) {
+    return [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+}
+
+function subtract3(a, b) {
+    return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function scale3(a, amount) {
+    return [a[0] * amount, a[1] * amount, a[2] * amount];
+}
+
+function nodePosition(surface, nodeId) {
+    if (surface.nodePositions) {
+        var offset = nodeId * 3;
+        return [surface.nodePositions[offset], surface.nodePositions[offset + 1], surface.nodePositions[offset + 2]];
+    }
+    var patch = surface.patches[surface.nodePatch[nodeId]];
+    var local = nodeId - patch.nodeStart;
+    var x = local % patch.width;
+    var y = Math.floor(local / patch.width);
+    return [
+        patch.origin[0] + patch.stepU[0] * x + patch.stepV[0] * y,
+        patch.origin[1] + patch.stepU[1] * x + patch.stepV[1] * y,
+        patch.origin[2] + patch.stepU[2] * x + patch.stepV[2] * y,
+    ];
+}
+
+function nodeDistance(surface, a, b) {
+    if (surface.nodePositions) {
+        var aOffset = a * 3;
+        var bOffset = b * 3;
+        var dx = surface.nodePositions[aOffset] - surface.nodePositions[bOffset];
+        var dy = surface.nodePositions[aOffset + 1] - surface.nodePositions[bOffset + 1];
+        var dz = surface.nodePositions[aOffset + 2] - surface.nodePositions[bOffset + 2];
+        return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    var patchA = surface.patches[surface.nodePatch[a]];
+    var patchB = surface.patches[surface.nodePatch[b]];
+    if (patchA === patchB) {
+        var localA = a - patchA.nodeStart;
+        var localB = b - patchA.nodeStart;
+        var deltaX = (localA % patchA.width) - (localB % patchA.width);
+        var deltaY = Math.floor(localA / patchA.width) - Math.floor(localB / patchA.width);
+        var step = [
+            patchA.stepU[0] * deltaX + patchA.stepV[0] * deltaY,
+            patchA.stepU[1] * deltaX + patchA.stepV[1] * deltaY,
+            patchA.stepU[2] * deltaX + patchA.stepV[2] * deltaY,
+        ];
+        return Math.sqrt(dot3(step, step));
+    }
+    return distance3(nodePosition(surface, a), nodePosition(surface, b));
+}
+
+function patchEligible(patch) {
+    return patch.eligible !== false;
+}
+
+function modelTolerance(surface) {
+    var min = surface.bounds.min;
+    var max = surface.bounds.max;
+    var scale = Math.max(max[0] - min[0], max[1] - min[1], max[2] - min[2], 1);
+    return Math.max(1e-5, scale * 1e-5);
+}
+
+function edgeBounds(edge) {
+    return {
+        min: [Math.min(edge.a[0], edge.b[0]), Math.min(edge.a[1], edge.b[1]), Math.min(edge.a[2], edge.b[2])],
+        max: [Math.max(edge.a[0], edge.b[0]), Math.max(edge.a[1], edge.b[1]), Math.max(edge.a[2], edge.b[2])],
+    };
+}
+
+function edgeParameter(point, origin, direction, length) {
+    return dot3(subtract3(point, origin), direction);
+}
+
+function pointLineDistance(point, origin, direction, length) {
+    var along = edgeParameter(point, origin, direction, length);
+    return distance3(point, [
+        origin[0] + direction[0] * along,
+        origin[1] + direction[1] * along,
+        origin[2] + direction[2] * along,
+    ]);
+}
+
+function faceCreaseAngle(edge, other, tangent) {
+    var midpoint = scale3([edge.a[0] + edge.b[0], edge.a[1] + edge.b[1], edge.a[2] + edge.b[2]], 0.5);
+    var inward = subtract3(edge.patch.center, midpoint);
+    if (dot3(cross3(tangent, inward), edge.patch.normal) < 0) tangent = scale3(tangent, -1);
+    var crossNormals = cross3(edge.patch.normal, other.patch.normal);
+    return Math.atan2(dot3(tangent, crossNormals), dot3(edge.patch.normal, other.patch.normal));
+}
+
+function edgeSamples(edge, surface, lineOrigin, lineDirection, lineLength, low, high, tolerance) {
+    var samples = [];
+    for (var i = 0; i < edge.nodes.length; i++) {
+        var nodeId = edge.nodes[i];
+        if (nodeId < 0) continue;
+        var position = nodePosition(surface, nodeId);
+        var parameter = edgeParameter(position, lineOrigin, lineDirection, lineLength);
+        if (parameter < low - tolerance || parameter > high + tolerance) continue;
+        samples.push({
+            nodeId: nodeId,
+            parameter: parameter,
+            distance: pointLineDistance(position, lineOrigin, lineDirection, lineLength),
+        });
+    }
+    samples.sort(function (a, b) { return a.parameter - b.parameter || a.nodeId - b.nodeId; });
+    return samples;
+}
+
+function nearestSample(samples, parameter, cursor) {
+    while (cursor.index + 1 < samples.length && samples[cursor.index + 1].parameter < parameter) cursor.index++;
+    var best = samples[cursor.index];
+    if (cursor.index + 1 < samples.length) {
+        var next = samples[cursor.index + 1];
+        if (Math.abs(next.parameter - parameter) < Math.abs(best.parameter - parameter)) best = next;
+    }
+    return best;
+}
+
+function makeEdgeMatch(a, b, surface, tolerance) {
+    if (a.patch === b.patch) return null;
+    var vectorA = subtract3(a.b, a.a);
+    var vectorB = subtract3(b.b, b.a);
+    var lengthA = Math.sqrt(dot3(vectorA, vectorA));
+    var lengthB = Math.sqrt(dot3(vectorB, vectorB));
+    if (lengthA <= tolerance || lengthB <= tolerance) return null;
+    var directionA = scale3(vectorA, 1 / lengthA);
+    var directionB = scale3(vectorB, 1 / lengthB);
+    if (Math.abs(dot3(directionA, directionB)) < 0.9999) return null;
+    if (pointLineDistance(b.a, a.a, directionA, lengthA) > tolerance
+        || pointLineDistance(b.b, a.a, directionA, lengthA) > tolerance) return null;
+
+    var b0 = edgeParameter(b.a, a.a, directionA, lengthA);
+    var b1 = edgeParameter(b.b, a.a, directionA, lengthA);
+    var low = Math.max(0, Math.min(b0, b1));
+    var high = Math.min(lengthA, Math.max(b0, b1));
+    if (high - low <= tolerance) return null;
+    var overlapStart = [
+        a.a[0] + directionA[0] * low,
+        a.a[1] + directionA[1] * low,
+        a.a[2] + directionA[2] * low,
+    ];
+    var overlapEnd = [
+        a.a[0] + directionA[0] * high,
+        a.a[1] + directionA[1] * high,
+        a.a[2] + directionA[2] * high,
+    ];
+    var directionB = scale3(vectorB, 1 / lengthB);
+    var bStart = edgeParameter(overlapStart, b.a, directionB, lengthB);
+    var bEnd = edgeParameter(overlapEnd, b.a, directionB, lengthB);
+
+    var centerDistance = distance3(a.patch.center, b.patch.center);
+    if (centerDistance <= tolerance) return null;
+    var tangent = directionA;
+    var angle = faceCreaseAngle(a, b, tangent);
+    var normalDot = dot3(a.patch.normal, b.patch.normal);
+    var risk = Math.abs(normalDot) > 0.995 ? 0.2 : (angle > 0 ? 0.82 : 0.12);
+    if (patchEligible(a.patch) !== patchEligible(b.patch)) {
+        risk = 0.12;
+    }
+
+    return {
+        edgeA: a,
+        edgeB: b,
+        intervalA: { low: low, high: high },
+        intervalB: { low: Math.min(bStart, bEnd), high: Math.max(bStart, bEnd) },
+        risk: risk,
+        tolerance: tolerance,
+    };
+}
+
+function appendSeamLinks(match, surface, links) {
+    if (!patchEligible(match.edgeA.patch) || !patchEligible(match.edgeB.patch)) return;
+    var vector = subtract3(match.edgeA.b, match.edgeA.a);
+    var length = Math.sqrt(dot3(vector, vector));
+    if (!length) return;
+    var direction = scale3(vector, 1 / length);
+    var samplesA = edgeSamples(match.edgeA, surface, match.edgeA.a, direction, length,
+        match.intervalA.low, match.intervalA.high, match.tolerance);
+    var samplesB = edgeSamples(match.edgeB, surface, match.edgeA.a, direction, length,
+        match.intervalA.low, match.intervalA.high, match.tolerance);
+    if (!samplesA.length || !samplesB.length) return;
+
+    function appendNearest(source, target) {
+        var cursor = { index: 0 };
+        source.forEach(function (sample) {
+            var other = nearestSample(target, sample.parameter, cursor);
+            links.push({
+                a: sample.nodeId,
+                b: other.nodeId,
+                cost: sample.distance + Math.abs(sample.parameter - other.parameter) + other.distance,
+            });
+            if (links.length > MAX_SEAM_LINKS) {
+                throw new Error('模型表面接缝连接超过首版上限 ' + MAX_SEAM_LINKS.toLocaleString()
+                    + '；请减少极小 Cube 的数量或 UV 重叠。');
+            }
+        });
+    }
+
+    appendNearest(samplesA, samplesB);
+    appendNearest(samplesB, samplesA);
+}
+
+function buildSeamLinks(surface) {
+    var edges = [];
+    surface.patches.forEach(function (patch) {
+        patch.edges.forEach(function (edge) {
+            edge.patch = patch;
+            edge.risk = 0.25;
+            edge.id = edges.length;
+            edge.bounds = edgeBounds(edge);
+            edges.push(edge);
+        });
+    });
+
+    var extents = [0, 1, 2].map(function (axis) {
+        var min = Infinity;
+        var max = -Infinity;
+        edges.forEach(function (edge) {
+            var center = (edge.bounds.min[axis] + edge.bounds.max[axis]) * 0.5;
+            min = Math.min(min, center);
+            max = Math.max(max, center);
+        });
+        return max - min;
+    });
+    var axis = extents.indexOf(Math.max.apply(Math, extents));
+    var sorted = edges.slice().sort(function (a, b) {
+        return a.bounds.min[axis] - b.bounds.min[axis] || a.id - b.id;
+    });
+    var tolerance = modelTolerance(surface);
+    var matches = [];
+    var candidatePairCount = 0;
+    var pairCheckCount = 0;
+
+    var active = [];
+    for (var i = 0; i < sorted.length; i++) {
+        var current = sorted[i];
+        var stillActive = [];
+        for (var activeIndex = 0; activeIndex < active.length; activeIndex++) {
+            pairCheckCount++;
+            if (pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
+                throw new Error('模型边界空间索引检查超过首版上限 ' + MAX_EDGE_PAIR_CHECKS.toLocaleString()
+                    + '；请简化高度重叠或超长边界的几何。');
+            }
+            var activeEdge = active[activeIndex];
+            if (activeEdge.bounds.max[axis] >= current.bounds.min[axis] - tolerance) stillActive.push(activeEdge);
+        }
+        active = stillActive;
+        for (var j = 0; j < active.length; j++) {
+            pairCheckCount++;
+            if (pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
+                throw new Error('模型边界空间索引检查超过首版上限 ' + MAX_EDGE_PAIR_CHECKS.toLocaleString()
+                    + '；请简化高度重叠或超长边界的几何。');
+            }
+            var candidate = active[j];
+            var overlaps = true;
+            for (var otherAxis = 0; otherAxis < 3; otherAxis++) {
+                if (otherAxis === axis) continue;
+                if (candidate.bounds.max[otherAxis] < current.bounds.min[otherAxis] - tolerance
+                    || current.bounds.max[otherAxis] < candidate.bounds.min[otherAxis] - tolerance) {
+                    overlaps = false;
+                    break;
+                }
+            }
+            if (!overlaps) continue;
+            candidatePairCount++;
+            if (candidatePairCount > MAX_EDGE_CANDIDATE_PAIRS) {
+                throw new Error('模型边界候选配对超过首版上限 ' + MAX_EDGE_CANDIDATE_PAIRS.toLocaleString()
+                    + '；几何重叠过多，无法在交互预算内可靠构图。');
+            }
+            var match = makeEdgeMatch(candidate, current, surface, tolerance);
+            if (match) {
+                matches.push(match);
+                if (matches.length > MAX_EDGE_MATCHES) {
+                    throw new Error('有效几何接缝超过首版上限 ' + MAX_EDGE_MATCHES.toLocaleString()
+                        + '；请检查模型中是否存在大量重叠或非流形边界。');
+                }
+            }
+        }
+        active.push(current);
+    }
+
+    // Reject overlapping competing incidences, while allowing adjacent T-junction intervals.
+    var ambiguous = Object.create(null);
+    var incidence = new Map();
+    matches.forEach(function (match, index) {
+        [[match.edgeA, match.intervalA, match.edgeB], [match.edgeB, match.intervalB, match.edgeA]].forEach(function (entry) {
+            if (!incidence.has(entry[0])) incidence.set(entry[0], []);
+            incidence.get(entry[0]).push({ index: index, interval: entry[1], other: entry[2] });
+        });
+    });
+    incidence.forEach(function (entries) {
+        entries.sort(function (a, b) { return a.interval.low - b.interval.low || a.interval.high - b.interval.high; });
+        var active = [];
+        entries.forEach(function (entry) {
+            active = active.filter(function (candidate) { return candidate.interval.high > entry.interval.low + tolerance; });
+            active.forEach(function (candidate) {
+                if (candidate.other === entry.other) return;
+                ambiguous[candidate.index] = true;
+                ambiguous[entry.index] = true;
+            });
+            active.push(entry);
+        });
+    });
+
+    var links = [];
+    var linkKeys = Object.create(null);
+    var acceptedPairs = 0;
+    matches.forEach(function (match, index) {
+        if (ambiguous[index]) return;
+        acceptedPairs++;
+        match.edgeA.risk = Math.max(match.edgeA.risk === 0.25 ? 0 : match.edgeA.risk, match.risk);
+        match.edgeB.risk = Math.max(match.edgeB.risk === 0.25 ? 0 : match.edgeB.risk, match.risk);
+        var matchLinks = [];
+        appendSeamLinks(match, surface, matchLinks);
+        matchLinks.forEach(function (link) {
+            var low = Math.min(link.a, link.b);
+            var high = Math.max(link.a, link.b);
+            var key = low + ':' + high;
+            if (low === high || linkKeys[key]) return;
+            linkKeys[key] = true;
+            if (links.length >= MAX_SEAM_LINKS) {
+                throw new Error('模型表面接缝连接超过首版上限 ' + MAX_SEAM_LINKS.toLocaleString()
+                    + '；请减少极小 Cube 的数量或 UV 重叠。');
+            }
+            links.push(link);
+        });
+    });
+
+    var risk = new Float32Array(surface.nodeCount);
+    var radius = Math.max(1e-4, 3 / Math.max(Number(surface.medianPixelDensity) || 1, 1e-4));
+    surface.patches.forEach(function (patch) {
+        if (!patch.grid) return;
+        for (var y = 0; y < patch.height; y++) {
+            for (var x = 0; x < patch.width; x++) {
+                var nodeId = patch.grid[y * patch.width + x];
+                if (nodeId < 0) continue;
+                var point = nodePosition(surface, nodeId);
+                var value = 0;
+                patch.edges.forEach(function (edge) {
+                    var direction = subtract3(edge.b, edge.a);
+                    var lengthSquared = dot3(direction, direction);
+                    if (!lengthSquared) return;
+                    var t = Math.max(0, Math.min(1, dot3(subtract3(point, edge.a), direction) / lengthSquared));
+                    var nearest = [
+                        edge.a[0] + direction[0] * t,
+                        edge.a[1] + direction[1] * t,
+                        edge.a[2] + direction[2] * t,
+                    ];
+                    var distance = distance3(point, nearest);
+                    value = Math.max(value, edge.risk * Math.exp(-distance / radius));
+                });
+                risk[nodeId] = value;
+            }
+        }
+    });
+
+    return {
+        edges: edges,
+        links: links,
+        edgeRisk: risk,
+        matchedEdgePairs: acceptedPairs,
+        ambiguousEdgePairs: Object.keys(ambiguous).length,
+        candidatePairCount: candidatePairCount,
+        pairCheckCount: pairCheckCount,
+        occlusionChecked: false,
+    };
+}
+
+function buildAdjacency(surface, seamLinks) {
+    var count = surface.nodeCount;
+    var degree = new Uint32Array(count);
+    seamLinks.forEach(function (link) {
+        degree[link.a]++;
+        degree[link.b]++;
+    });
+    var offsets = new Uint32Array(count + 1);
+    for (var i = 0; i < count; i++) offsets[i + 1] = offsets[i] + degree[i];
+    var cursor = offsets.slice(0, count);
+    var neighbors = new Uint32Array(offsets[count]);
+    var costs = new Float32Array(offsets[count]);
+    seamLinks.forEach(function (link) {
+        var aOffset = cursor[link.a]++;
+        var bOffset = cursor[link.b]++;
+        neighbors[aOffset] = link.b;
+        costs[aOffset] = link.cost;
+        neighbors[bOffset] = link.a;
+        costs[bOffset] = link.cost;
+    });
+    return { offsets: offsets, neighbors: neighbors, costs: costs };
+}
+
+function MinHeap() {
+    this.nodes = [];
+    this.values = [];
+}
+
+MinHeap.prototype.push = function (node, value) {
+    var index = this.nodes.length;
+    this.nodes.push(node);
+    this.values.push(value);
+    while (index > 0) {
+        var parent = (index - 1) >> 1;
+        if (this.values[parent] < value || (this.values[parent] === value && this.nodes[parent] <= node)) break;
+        this.nodes[index] = this.nodes[parent];
+        this.values[index] = this.values[parent];
+        index = parent;
+    }
+    this.nodes[index] = node;
+    this.values[index] = value;
+};
+
+MinHeap.prototype.pop = function () {
+    if (!this.nodes.length) return null;
+    var result = { node: this.nodes[0], value: this.values[0] };
+    var lastNode = this.nodes.pop();
+    var lastValue = this.values.pop();
+    if (!this.nodes.length) return result;
+    var index = 0;
+    while (true) {
+        var left = index * 2 + 1;
+        var right = left + 1;
+        if (left >= this.nodes.length) break;
+        var child = right < this.nodes.length
+            && (this.values[right] < this.values[left]
+                || (this.values[right] === this.values[left] && this.nodes[right] < this.nodes[left])) ? right : left;
+        if (this.values[child] > lastValue || (this.values[child] === lastValue && this.nodes[child] >= lastNode)) break;
+        this.nodes[index] = this.nodes[child];
+        this.values[index] = this.values[child];
+        index = child;
+    }
+    this.nodes[index] = lastNode;
+    this.values[index] = lastValue;
+    return result;
+};
+
+function relax(arrival, heap, from, to, cost, maxSpreadDistance, maxArrival, traversable) {
+    if (traversable && !traversable[to]) return;
+    var next = arrival[from] + cost / maxSpreadDistance;
+    var storedNext = Math.fround(next);
+    if (storedNext < arrival[to] && storedNext <= maxArrival) {
+        arrival[to] = storedNext;
+        heap.push(to, storedNext);
+    }
+}
+
+function visitNeighbors(surface, graph, arrival, heap, nodeId, maxSpreadDistance, traversable, expansionLimit) {
+    var patch = surface.patches[surface.nodePatch[nodeId]];
+    var local = nodeId - patch.nodeStart;
+    var x = local % patch.width;
+    var y = Math.floor(local / patch.width);
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            var nx = x + dx;
+            var ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= patch.width || ny >= patch.height) continue;
+            var neighbor = patch.grid[ny * patch.width + nx];
+            if (neighbor < 0) continue;
+            if (dx && dy && (patch.grid[y * patch.width + nx] < 0 || patch.grid[ny * patch.width + x] < 0)) continue;
+            var cost = nodeDistance(surface, nodeId, neighbor);
+            relax(arrival, heap, nodeId, neighbor, cost, maxSpreadDistance, expansionLimit, traversable);
+        }
+    }
+    for (var edge = graph.adjacency.offsets[nodeId]; edge < graph.adjacency.offsets[nodeId + 1]; edge++) {
+        relax(arrival, heap, nodeId, graph.adjacency.neighbors[edge], graph.adjacency.costs[edge], maxSpreadDistance, expansionLimit, traversable);
+    }
+}
+
+function initialArrival(seedStart, traversable) {
+    var arrival = new Float32Array(seedStart.length);
+    arrival.fill(Infinity);
+    var heap = new MinHeap();
+    for (var i = 0; i < seedStart.length; i++) {
+        if (seedStart[i] < 0 || seedStart[i] > 1 || (traversable && !traversable[i])) continue;
+        arrival[i] = seedStart[i];
+        heap.push(i, arrival[i]);
+    }
+    return { arrival: arrival, heap: heap };
+}
+
+function computeArrivalTimes(surface, graph, seedStart, maxSpreadDistance, traversable, maxArrival) {
+    var state = initialArrival(seedStart, traversable);
+    var arrival = state.arrival;
+    var heap = state.heap;
+    var expansionLimit = maxArrival == null ? 1 : Math.min(1, maxArrival);
+    if (!(maxSpreadDistance > 0)) return arrival;
+    var entry;
+    while ((entry = heap.pop())) {
+        if (entry.value !== arrival[entry.node]) continue;
+        if (traversable && !traversable[entry.node]) continue;
+        visitNeighbors(surface, graph, arrival, heap, entry.node, maxSpreadDistance, traversable, expansionLimit);
+    }
+    return arrival;
+}
+
+async function computeArrivalTimesAsync(surface, graph, seedStart, maxSpreadDistance, traversable, onProgress, maxArrival, shouldCancel) {
+    var state = initialArrival(seedStart, traversable);
+    var arrival = state.arrival;
+    var heap = state.heap;
+    var expansionLimit = maxArrival == null ? 1 : Math.min(1, maxArrival);
+    if (!(maxSpreadDistance > 0)) return arrival;
+    var processed = 0;
+    var total = seedStart.length;
+    var entry;
+    while ((entry = heap.pop())) {
+        if (processed % 4096 === 0 && shouldCancel && shouldCancel()) throw new Error('做旧贴图生成已取消');
+        if (entry.value !== arrival[entry.node]) continue;
+        if (traversable && !traversable[entry.node]) continue;
+        visitNeighbors(surface, graph, arrival, heap, entry.node, maxSpreadDistance, traversable, expansionLimit);
+        processed++;
+        if (processed % 4096 === 0) {
+            if (typeof onProgress === 'function') onProgress(Math.min(processed / Math.max(total, 1), 0.99));
+            await new Promise(function (resolve) { setTimeout(resolve, 0); });
+        }
+    }
+    if (typeof onProgress === 'function') onProgress(1);
+    return arrival;
+}
+
+function buildSurfaceGraph(surface) {
+    var seamData = buildSeamLinks(surface);
+    return {
+        adjacency: buildAdjacency(surface, seamData.links),
+        edgeRisk: seamData.edgeRisk,
+        matchedEdgePairs: seamData.matchedEdgePairs,
+        ambiguousEdgePairs: seamData.ambiguousEdgePairs,
+        seamLinkCount: seamData.links.length,
+        candidatePairCount: seamData.candidatePairCount,
+        pairCheckCount: seamData.pairCheckCount,
+        occlusionChecked: seamData.occlusionChecked,
+    };
+}
+
+module.exports = {
+    buildSurfaceGraph: buildSurfaceGraph,
+    computeArrivalTimes: computeArrivalTimes,
+    computeArrivalTimesAsync: computeArrivalTimesAsync,
+    _internals: {
+        makeEdgeMatch: makeEdgeMatch,
+        edgeSamples: edgeSamples,
+        MinHeap: MinHeap,
+        distance3: distance3,
+        modelTolerance: modelTolerance,
+    },
+    nodePosition: nodePosition,
+};
