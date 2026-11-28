@@ -2,6 +2,7 @@
 
 const { describe, test, expect } = require('bun:test');
 const generator = require('../../src/services/aging_texture_generator.js');
+const surfaceGraphService = require('../../src/services/aging_surface_graph.js');
 const { generateAgingStages } = generator;
 
 function makeSurface(width, height, normalY) {
@@ -34,7 +35,7 @@ function makeSurface(width, height, normalY) {
     };
 }
 
-function makeNodeSurface(width, height, density = 16) {
+function makeNodeSurface(width, height, density = 1) {
     const count = width * height;
     const pixelStep = 1 / density;
     const grid = new Int32Array(count);
@@ -99,6 +100,7 @@ function makeNodeSurface(width, height, density = 16) {
         edgeDistance,
         pixelDensity,
         medianPixelDensity: density,
+        blockSize: 16,
         bounds: { min: [0, 0, 0], max: [Math.max((width - 1) * pixelStep, 1),
             Math.max((height - 1) * pixelStep, 1), 1] },
     };
@@ -134,8 +136,8 @@ describe('services/aging_texture_generator', () => {
         const options = {
             seed: 'aligned-liveries',
             weatheringStrength: 0.72,
-            paintLossStrength: 0.58,
-            corrosionStrength: 0.64,
+            paintLossSourceDensity: 0.58,
+            corrosionSourceDensity: 0.64,
         };
 
         const first = generateAgingStages([sourceA, sourceB], surface, options);
@@ -157,9 +159,17 @@ describe('services/aging_texture_generator', () => {
             }
             expect(alphaA).toEqual(alphaB);
         }
-        const finalA = first[0].stages[15].data;
-        const finalB = first[1].stages[15].data;
-        expect(Array.from(finalA.slice(0, 3))).not.toEqual(Array.from(finalB.slice(0, 3)));
+        const hasSourceColorDifference = first[0].stages.some((stageA, stageIndex) => {
+            const stageB = first[1].stages[stageIndex].data;
+            for (let offset = 0; offset < stageA.data.length; offset += 4) {
+                if (stageA.data[offset + 3] !== 255) continue;
+                if (stageA.data[offset] !== stageB[offset]
+                    || stageA.data[offset + 1] !== stageB[offset + 1]
+                    || stageA.data[offset + 2] !== stageB[offset + 2]) return true;
+            }
+            return false;
+        });
+        expect(hasSourceColorDifference).toBe(true);
     });
 
     test('累计阶段覆盖只增不减，透明源像素与非表面像素始终透明', () => {
@@ -172,8 +182,8 @@ describe('services/aging_texture_generator', () => {
         const result = generateAgingStages([source], surface, {
             seed: 'monotonic',
             weatheringStrength: 0.5,
-            paintLossStrength: 0.5,
-            corrosionStrength: 0.5,
+            paintLossSourceDensity: 0.5,
+            corrosionSourceDensity: 0.5,
         })[0];
 
         let previousCoverage = 0;
@@ -194,8 +204,8 @@ describe('services/aging_texture_generator', () => {
         const result = generateAgingStages([source], makeNodeSurface(width, height), {
             seed: 'geodesic-growth',
             weatheringStrength: 0,
-            paintLossStrength: 0,
-            corrosionStrength: 1,
+            paintLossSourceDensity: 0,
+            corrosionSourceDensity: 1,
         })[0];
         const coverage = result.stages.map(covered);
 
@@ -218,7 +228,12 @@ describe('services/aging_texture_generator', () => {
             edge: new Float32Array(2),
             up: new Float32Array(2),
         };
-        const settings = { weatheringStrength: 0, paintLossStrength: 0, corrosionStrength: 1 };
+        const settings = {
+            weatheringStrength: 0,
+            paintLossSourceDensity: 0,
+            corrosionSourceDensity: 1,
+            rustMaturationSpeed: 1,
+        };
         const damage = {
             paintLossArrival: new Float32Array([Infinity, Infinity]),
             corrosionArrival: new Float32Array([0, 0.2]),
@@ -251,19 +266,23 @@ describe('services/aging_texture_generator', () => {
         const options = {
             seed: 'maximum-severity-coverage',
             weatheringStrength: 1,
-            paintLossStrength: 1,
-            corrosionStrength: 1,
+            paintLossSourceDensity: 1,
+            corrosionSourceDensity: 1,
         };
-        const lowResult = generateAgingStages([lowSource], makeNodeSurface(lowWidth, lowHeight, 16), options)[0];
-        const highResult = generateAgingStages([highSource], makeNodeSurface(highWidth, highHeight, 32), options)[0];
+        const lowResult = generateAgingStages([lowSource], makeNodeSurface(lowWidth, lowHeight, 1), options)[0];
+        const highResult = generateAgingStages([highSource], makeNodeSurface(highWidth, highHeight, 2), options)[0];
         const lowCoverage = covered(lowResult.stages[15]) / (lowWidth * lowHeight);
         const highCoverage = covered(highResult.stages[15]) / (highWidth * highHeight);
 
         expect(lowCoverage).toBeGreaterThan(0.99);
         expect(highCoverage).toBeGreaterThan(0.99);
         expect(Math.abs(lowCoverage - highCoverage)).toBeLessThan(0.02);
-        expect(generator._internals.spreadDistanceFor(1, 'corrosion'))
-            .toBeCloseTo(11 / 16, 7);
+        expect(generator._internals.spreadRateFor('corrosion'))
+            .toBeCloseTo(11, 7);
+        expect(generator._internals.spreadRateFor('paintLoss'))
+            .toBeCloseTo(13, 7);
+        expect(generator._internals.spreadRateFor('corrosion', 2))
+            .toBeCloseTo(22, 7);
     });
 
     test('锈蚀允许在开启掉漆时独立成核，且成核时刻有先后', () => {
@@ -285,26 +304,26 @@ describe('services/aging_texture_generator', () => {
         expect(finiteSeeds.every((time) => time >= 0 && time <= 1)).toBe(true);
     });
 
-    test('相同随机时钟下高风险边沿比平面更早出现独立锈点', () => {
+    test('相同随机选择值下高风险边沿更容易入选独立锈点', () => {
         const fields = {
             corrosion: new Float32Array([0.5, 0.5]),
             chips: new Float32Array([0.5, 0.5]),
             edge: new Float32Array([0, 1]),
             texelGrain: new Float32Array([0.5, 0.5]),
             corrosionClock: new Float32Array([0.99, 0.99]),
+            corrosionSource: new Float32Array([0.25, 0.25]),
             areaRatio: new Float32Array([1, 1]),
         };
         const noChipArrival = new Float32Array([Infinity, Infinity]);
         const seeds = generator._internals.makeCorrosionSeeds(fields, noChipArrival, 0, 1);
 
-        expect(seeds[0]).toBeGreaterThanOrEqual(0);
+        expect(seeds[0]).toBe(-1);
         expect(seeds[1]).toBeGreaterThanOrEqual(0);
-        expect(seeds[1]).toBeLessThan(seeds[0]);
     });
 
     test('成核按表面面积归一化，32x 密度降低单 texel 成核概率', () => {
-        const lowDensity = makeNodeSurface(16, 16, 16);
-        const highDensity = makeNodeSurface(32, 32, 32);
+        const lowDensity = makeNodeSurface(16, 16, 1);
+        const highDensity = makeNodeSurface(32, 32, 2);
         const lowFields = generator._internals.buildFields(lowDensity, 'area-normalized');
         const highFields = generator._internals.buildFields(highDensity, 'area-normalized');
         const commonFields = {
@@ -331,23 +350,190 @@ describe('services/aging_texture_generator', () => {
         expect(highTime).toBeGreaterThanOrEqual(lowTime);
     });
 
-    test('同 seed 下更高锈蚀强度不会降低阶段末覆盖', () => {
+    test('同 seed 下提高锈蚀源点密度只会增加阶段末覆盖', () => {
         const width = 96;
         const height = 96;
         const source = makeSource('source', 'strength response', width, height, [80, 104, 132]);
         const surface = makeNodeSurface(width, height);
-        const coverage = [0.5, 0.75, 1].map((corrosionStrength) => {
+        const coverage = [0.5, 0.75, 1].map((corrosionSourceDensity) => {
             const result = generateAgingStages([source], surface, {
                 seed: 'strength-response',
                 weatheringStrength: 0,
-                paintLossStrength: 0,
-                corrosionStrength,
+                paintLossSourceDensity: 0,
+                corrosionSourceDensity,
             })[0];
             return covered(result.stages[15]);
         });
 
         expect(coverage[1]).toBeGreaterThanOrEqual(coverage[0]);
         expect(coverage[2]).toBeGreaterThanOrEqual(coverage[1]);
+    });
+
+    test('源点密度只嵌套增加源点，不改变已有源点的出现时刻', () => {
+        const count = 1000;
+        const fields = {
+            chips: new Float32Array(count).fill(0.5),
+            texelGrain: new Float32Array(count).fill(0.5),
+            edge: new Float32Array(count),
+            chipClock: Float32Array.from({ length: count }, (_, index) => (index + 1) / (count + 1)),
+            chipSource: Float32Array.from({ length: count }, (_, index) => (index + 0.5) / count),
+            areaRatio: new Float32Array(count).fill(1),
+        };
+        const lowDensity = generator._internals.makePaintLossSeeds(fields, 0.4);
+        const highDensity = generator._internals.makePaintLossSeeds(fields, 0.8);
+        const lowSeeds = Array.from(lowDensity).filter((time) => time >= 0);
+        const highSeeds = Array.from(highDensity).filter((time) => time >= 0);
+        const corrosionFields = {
+            corrosion: new Float32Array(count).fill(0.5),
+            chips: new Float32Array(count).fill(0.5),
+            edge: new Float32Array(count),
+            texelGrain: new Float32Array(count).fill(0.5),
+            corrosionClock: Float32Array.from({ length: count }, (_, index) => (index + 1) / (count + 1)),
+            corrosionSource: Float32Array.from({ length: count }, (_, index) => (index + 0.5) / count),
+            areaRatio: new Float32Array(count).fill(1),
+        };
+        const noChips = new Float32Array(count).fill(Infinity);
+        const lowRustDensity = generator._internals.makeCorrosionSeeds(corrosionFields, noChips, false, 0.4);
+        const highRustDensity = generator._internals.makeCorrosionSeeds(corrosionFields, noChips, false, 0.8);
+        const lowRustSeeds = Array.from(lowRustDensity).filter((time) => time >= 0);
+        const highRustSeeds = Array.from(highRustDensity).filter((time) => time >= 0);
+
+        expect(lowSeeds.length).toBeGreaterThan(0);
+        expect(highSeeds.length).toBeGreaterThan(lowSeeds.length);
+        expect(lowRustSeeds.length).toBeGreaterThan(0);
+        expect(highRustSeeds.length).toBeGreaterThan(lowRustSeeds.length);
+        lowDensity.forEach((time, index) => {
+            if (time >= 0) expect(highDensity[index]).toBe(time);
+        });
+        lowRustDensity.forEach((time, index) => {
+            if (time >= 0) expect(highRustDensity[index]).toBe(time);
+        });
+    });
+
+    test('扩散速度直接改变前沿覆盖范围，锈蚀成熟速度不改变覆盖范围', () => {
+        const width = 64;
+        const height = 64;
+        const source = makeSource('source', 'development speed', width, height, [80, 104, 132]);
+        const surface = makeNodeSurface(width, height);
+        const run = (diffusionSpeed) => generateAgingStages([source], surface, {
+            seed: 'development-speed',
+            weatheringStrength: 0,
+            paintLossSourceDensity: 0,
+            corrosionSourceDensity: 1,
+            diffusionSpeed,
+            rustMaturationSpeed: 1,
+        })[0];
+        const slow = run(0.25);
+        const normal = run(1);
+        const fast = run(2);
+
+        expect(covered(fast.stages[7])).toBeGreaterThan(covered(normal.stages[7]));
+        expect(covered(normal.stages[7])).toBeGreaterThan(covered(slow.stages[7]));
+
+        const weatherOnly = (diffusionSpeed, rustMaturationSpeed) => generateAgingStages([source], surface, {
+            seed: 'speed-does-not-change-weathering',
+            weatheringStrength: 0.6,
+            paintLossSourceDensity: 0,
+            corrosionSourceDensity: 0,
+            diffusionSpeed,
+            rustMaturationSpeed,
+        })[0];
+        expect(weatherOnly(0.25, 0.25).stages[7].data)
+            .toEqual(weatherOnly(2, 2).stages[7].data);
+
+        const graphSurface = makeNodeSurface(64, 64);
+        const graph = surfaceGraphService.buildSurfaceGraph(graphSurface);
+        const seeds = new Float32Array(graphSurface.nodeCount).fill(-1);
+        seeds[32 * 64 + 32] = 0;
+        const traversable = new Uint8Array(graphSurface.nodeCount).fill(1);
+        const slowArrival = surfaceGraphService.computeArrivalTimes(graphSurface, graph, seeds,
+            generator._internals.spreadRateFor('corrosion', 0.25), traversable, 1);
+        const fastArrival = surfaceGraphService.computeArrivalTimes(graphSurface, graph, seeds,
+            generator._internals.spreadRateFor('corrosion', 2), traversable, 1);
+        expect(Array.from(fastArrival).filter(Number.isFinite).length)
+            .toBeGreaterThan(Array.from(slowArrival).filter(Number.isFinite).length);
+    });
+
+    test('16x 基准贴图下最早锈点满速可沿表面扩散 22 texel', () => {
+        const surface = makeNodeSurface(64, 64, 1);
+        const graph = surfaceGraphService.buildSurfaceGraph(surface);
+        const seeds = new Float32Array(surface.nodeCount).fill(-1);
+        const centerX = 32;
+        const centerY = 32;
+        seeds[centerY * 64 + centerX] = 0;
+        const traversable = new Uint8Array(surface.nodeCount).fill(1);
+        const arrivals = surfaceGraphService.computeArrivalTimes(surface, graph, seeds,
+            generator._internals.spreadRateFor('corrosion', 2, surface), traversable, 1);
+
+        expect(arrivals[centerY * 64 + centerX + 21]).toBeCloseTo(21 / 22, 5);
+        expect(arrivals[centerY * 64 + centerX + 22]).toBeCloseTo(1, 5);
+        expect(arrivals[centerY * 64 + centerX + 23]).toBe(Infinity);
+    });
+
+    test('锈蚀成熟速度只改变已到达锈点的颜色，不改变其覆盖判定', () => {
+        const source = makeSource('source', 'maturation speed', 1, 1, [80, 104, 132]);
+        const surface = makeSurface(1, 1);
+        const fields = {
+            weather: new Float32Array([0]),
+            chips: new Float32Array([0.5]),
+            corrosion: new Float32Array([0.5]),
+            detail: new Float32Array([0.5]),
+            texelGrain: new Float32Array([0.5]),
+            edge: new Float32Array([0]),
+            up: new Float32Array([0]),
+        };
+        const damage = {
+            paintLossArrival: new Float32Array([Infinity]),
+            corrosionArrival: new Float32Array([0]),
+        };
+        const makeSettings = (rustMaturationSpeed) => ({
+            weatheringStrength: 0,
+            paintLossSourceDensity: 0,
+            corrosionSourceDensity: 1,
+            diffusionSpeed: 1,
+            rustMaturationSpeed,
+        });
+        const slow = generator._internals.generateStage(source.data, surface, fields,
+            makeSettings(0.25), 2, damage).data;
+        const fast = generator._internals.generateStage(source.data, surface, fields,
+            makeSettings(2), 2, damage).data;
+
+        expect(slow[3]).toBe(255);
+        expect(fast[3]).toBe(255);
+        expect(fast[0]).toBeLessThan(slow[0]);
+        expect(fast[1]).toBeLessThan(slow[1]);
+        expect(fast[2]).toBeLessThan(slow[2]);
+    });
+
+    test('已出现的掉漆与锈斑外观不随源点密度重新调色', () => {
+        const source = makeSource('source', 'fixed appearance', 1, 1, [60, 80, 100]);
+        const surface = makeSurface(1, 1);
+        const fields = {
+            weather: new Float32Array([0]),
+            chips: new Float32Array([0.5]),
+            corrosion: new Float32Array([0.5]),
+            detail: new Float32Array([0.5]),
+            texelGrain: new Float32Array([0.5]),
+            edge: new Float32Array([0]),
+            up: new Float32Array([0]),
+        };
+        const damage = {
+            paintLossArrival: new Float32Array([0]),
+            corrosionArrival: new Float32Array([0]),
+        };
+        const makeSettings = (density) => ({
+            weatheringStrength: 0,
+            paintLossSourceDensity: density,
+            corrosionSourceDensity: density,
+            diffusionSpeed: 1,
+            rustMaturationSpeed: 1,
+        });
+        const sparse = generator._internals.generateStage(source.data, surface, fields,
+            makeSettings(0.2), 8, damage).data;
+        const dense = generator._internals.generateStage(source.data, surface, fields,
+            makeSettings(1), 8, damage).data;
+
+        expect(dense).toEqual(sparse);
     });
 
     test('异步表面求解与同步结果逐像素一致', async () => {
@@ -358,8 +544,10 @@ describe('services/aging_texture_generator', () => {
         const options = {
             seed: 'async-geodesic-growth',
             weatheringStrength: 0.2,
-            paintLossStrength: 0.7,
-            corrosionStrength: 0.6,
+            paintLossSourceDensity: 0.7,
+            corrosionSourceDensity: 0.6,
+            diffusionSpeed: 0.75,
+            rustMaturationSpeed: 1.25,
         };
         const sync = generateAgingStages([source], surface, options)[0];
         const asyncResults = await generator.generateAgingStagesAsync([source], surface, options);
@@ -379,8 +567,8 @@ describe('services/aging_texture_generator', () => {
         const result = generateAgingStages([reference, replacement], surface, {
             seed: 'alpha-variant-warning',
             weatheringStrength: 0,
-            paintLossStrength: 0.7,
-            corrosionStrength: 0.6,
+            paintLossSourceDensity: 0.7,
+            corrosionSourceDensity: 0.6,
         });
 
         expect(result[1].alphaMismatchPixels).toBe(2);
@@ -397,8 +585,8 @@ describe('services/aging_texture_generator', () => {
         const weatherOnly = await generator.generateAgingStagesAsync([source], surface, {
             seed: 'weather-only',
             weatheringStrength: 0.5,
-            paintLossStrength: 0,
-            corrosionStrength: 0,
+            paintLossSourceDensity: 0,
+            corrosionSourceDensity: 0,
         });
         expect(weatherOnly[0].stages).toHaveLength(16);
         await expect(generator.generateAgingStagesAsync([source], surface, {
@@ -415,8 +603,8 @@ describe('services/aging_texture_generator', () => {
         const result = generateAgingStages([source], makeSurface(width, height), {
             seed: 'texel-grain',
             weatheringStrength: 0,
-            paintLossStrength: 0.62,
-            corrosionStrength: 0,
+            paintLossSourceDensity: 0.8,
+            corrosionSourceDensity: 0,
         })[0].stages[15];
 
         let coveredPixels = 0;
@@ -456,8 +644,8 @@ describe('services/aging_texture_generator', () => {
         const source = makeSource('source', 'body', 4, 4, [20, 30, 40]);
         expect(() => generateAgingStages([source], makeSurface(4, 4), {
             weatheringStrength: 0,
-            paintLossStrength: 0,
-            corrosionStrength: 0,
+            paintLossSourceDensity: 0,
+            corrosionSourceDensity: 0,
         })).toThrow('至少将一项做旧强度设为大于 0');
         expect(() => generateAgingStages([source], makeSurface(2, 2), {
             weatheringStrength: 1,

@@ -493,17 +493,17 @@ MinHeap.prototype.pop = function () {
     return result;
 };
 
-function relax(arrival, heap, from, to, cost, maxSpreadDistance, maxArrival, traversable) {
+function relax(arrival, heap, from, to, cost, spreadRate, maxArrival, traversable) {
     if (traversable && !traversable[to]) return;
-    var next = arrival[from] + cost / maxSpreadDistance;
+    var next = arrival[from] + cost / spreadRate;
     var storedNext = Math.fround(next);
-    if (storedNext < arrival[to] && storedNext <= maxArrival) {
-        arrival[to] = storedNext;
-        heap.push(to, storedNext);
+    if (storedNext < arrival[to] && storedNext <= maxArrival + 1e-6) {
+        arrival[to] = Math.min(storedNext, maxArrival);
+        heap.push(to, arrival[to]);
     }
 }
 
-function visitNeighbors(surface, graph, arrival, heap, nodeId, maxSpreadDistance, traversable, expansionLimit) {
+function visitNeighbors(surface, graph, arrival, heap, nodeId, spreadRate, traversable, expansionLimit) {
     var patch = surface.patches[surface.nodePatch[nodeId]];
     var local = nodeId - patch.nodeStart;
     var x = local % patch.width;
@@ -518,11 +518,11 @@ function visitNeighbors(surface, graph, arrival, heap, nodeId, maxSpreadDistance
             if (neighbor < 0) continue;
             if (dx && dy && (patch.grid[y * patch.width + nx] < 0 || patch.grid[ny * patch.width + x] < 0)) continue;
             var cost = nodeDistance(surface, nodeId, neighbor);
-            relax(arrival, heap, nodeId, neighbor, cost, maxSpreadDistance, expansionLimit, traversable);
+            relax(arrival, heap, nodeId, neighbor, cost, spreadRate, expansionLimit, traversable);
         }
     }
     for (var edge = graph.adjacency.offsets[nodeId]; edge < graph.adjacency.offsets[nodeId + 1]; edge++) {
-        relax(arrival, heap, nodeId, graph.adjacency.neighbors[edge], graph.adjacency.costs[edge], maxSpreadDistance, expansionLimit, traversable);
+        relax(arrival, heap, nodeId, graph.adjacency.neighbors[edge], graph.adjacency.costs[edge], spreadRate, expansionLimit, traversable);
     }
 }
 
@@ -538,27 +538,27 @@ function initialArrival(seedStart, traversable) {
     return { arrival: arrival, heap: heap };
 }
 
-function computeArrivalTimes(surface, graph, seedStart, maxSpreadDistance, traversable, maxArrival) {
+function computeArrivalTimes(surface, graph, seedStart, spreadRate, traversable, maxArrival) {
     var state = initialArrival(seedStart, traversable);
     var arrival = state.arrival;
     var heap = state.heap;
     var expansionLimit = maxArrival == null ? 1 : Math.min(1, maxArrival);
-    if (!(maxSpreadDistance > 0)) return arrival;
+    if (!(spreadRate > 0)) return arrival;
     var entry;
     while ((entry = heap.pop())) {
         if (entry.value !== arrival[entry.node]) continue;
         if (traversable && !traversable[entry.node]) continue;
-        visitNeighbors(surface, graph, arrival, heap, entry.node, maxSpreadDistance, traversable, expansionLimit);
+        visitNeighbors(surface, graph, arrival, heap, entry.node, spreadRate, traversable, expansionLimit);
     }
     return arrival;
 }
 
-async function computeArrivalTimesAsync(surface, graph, seedStart, maxSpreadDistance, traversable, onProgress, maxArrival, shouldCancel) {
+async function computeArrivalTimesAsync(surface, graph, seedStart, spreadRate, traversable, onProgress, maxArrival, shouldCancel) {
     var state = initialArrival(seedStart, traversable);
     var arrival = state.arrival;
     var heap = state.heap;
     var expansionLimit = maxArrival == null ? 1 : Math.min(1, maxArrival);
-    if (!(maxSpreadDistance > 0)) return arrival;
+    if (!(spreadRate > 0)) return arrival;
     var processed = 0;
     var total = seedStart.length;
     var entry;
@@ -566,7 +566,7 @@ async function computeArrivalTimesAsync(surface, graph, seedStart, maxSpreadDist
         if (processed % 4096 === 0 && shouldCancel && shouldCancel()) throw new Error('做旧贴图生成已取消');
         if (entry.value !== arrival[entry.node]) continue;
         if (traversable && !traversable[entry.node]) continue;
-        visitNeighbors(surface, graph, arrival, heap, entry.node, maxSpreadDistance, traversable, expansionLimit);
+        visitNeighbors(surface, graph, arrival, heap, entry.node, spreadRate, traversable, expansionLimit);
         processed++;
         if (processed % 4096 === 0) {
             if (typeof onProgress === 'function') onProgress(Math.min(processed / Math.max(total, 1), 0.99));

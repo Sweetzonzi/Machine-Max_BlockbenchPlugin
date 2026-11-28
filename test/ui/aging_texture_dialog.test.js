@@ -6,7 +6,73 @@ const texturePreview = require('../../src/services/aging_texture_preview.js');
 const iconGenerator = require('../../src/services/icon_generator.js');
 const { STAGE_COUNT } = require('../../src/services/aging_texture_generator.js');
 
-const { resolveSourceTextures, collectSelectedSources, renderVehiclePreviews } = dialog._internals;
+const {
+    buildSettingsForm,
+    collectFormValues,
+    resolveSourceTextures,
+    collectSelectedSources,
+    renderVehiclePreviews,
+} = dialog._internals;
+
+describe('aging texture settings', function () {
+    const primary = { uuid: 'base', name: 'base paint' };
+    const alternate = { uuid: 'alternate', name: 'alternate paint' };
+    const options = {
+        primaryTexture: primary,
+        candidates: [alternate],
+        selectedIsMapped: false,
+        inspection: { faceCounts: { base: 3, alternate: 0 }, materialNames: {} },
+    };
+
+    test('labels erosion controls as source amount, diffusion speed, and rust maturation speed', function () {
+        const formSpec = buildSettingsForm(options);
+
+        expect(formSpec.form.paintLossSourceDensity.label).toBe('掉漆量');
+        expect(formSpec.form.paintLossSourceDensity.description).toContain('源点数量');
+        expect(formSpec.form.corrosionSourceDensity.label).toBe('锈蚀量');
+        expect(formSpec.form.diffusionSpeed).toMatchObject({
+            label: '扩散速度', value: 100, min: 25, max: 200,
+        });
+        expect(formSpec.form.diffusionSpeed.description).toContain('最终覆盖范围');
+        expect(formSpec.form.rustMaturationSpeed).toMatchObject({
+            label: '锈蚀成熟速度', value: 100, min: 25, max: 200,
+        });
+        expect(formSpec.form.rustMaturationSpeed.description).toContain('不改变覆盖范围');
+    });
+
+    test('normalizes source amount and separate speed settings from the dialog values', function () {
+        const formData = {
+            seed: 'test-seed',
+            weatheringStrength: 20,
+            paintLossSourceDensity: 35,
+            corrosionSourceDensity: 65,
+            diffusionSpeed: 150,
+            rustMaturationSpeed: 75,
+            source_0: false,
+        };
+        const input = collectFormValues(formData, primary, [alternate], []);
+
+        expect(input.settings).toEqual({
+            seed: 'test-seed',
+            weatheringStrength: 0.2,
+            paintLossSourceDensity: 0.35,
+            corrosionSourceDensity: 0.65,
+            diffusionSpeed: 1.5,
+            rustMaturationSpeed: 0.75,
+        });
+    });
+
+    test('uses normal speeds for older form payloads without speed fields', function () {
+        const input = collectFormValues({
+            weatheringStrength: 10,
+            paintLossSourceDensity: 0,
+            corrosionSourceDensity: 20,
+        }, primary, [], []);
+
+        expect(input.settings.diffusionSpeed).toBe(1);
+        expect(input.settings.rustMaturationSpeed).toBe(1);
+    });
+});
 
 describe('aging texture source selection', function () {
     const base = { uuid: 'base', name: 'base paint' };

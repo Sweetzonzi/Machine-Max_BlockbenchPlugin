@@ -97,8 +97,10 @@ function buildSettingsForm(options) {
         },
         seed: { type: 'text', label: '随机种子', value: String(Date.now()), description: '相同 seed 与几何会复用同一损伤分布' },
         weatheringStrength: { type: 'range', label: '涂层风化', value: 24, min: 0, max: 100, step: 1, force_step: true, editable_range_label: true, description: '褪色与失饱和强度' },
-        paintLossStrength: { type: 'range', label: '掉漆', value: 28, min: 0, max: 100, step: 1, force_step: true, editable_range_label: true, description: '边缘磨损、漆片与金属露底强度' },
-        corrosionStrength: { type: 'range', label: '锈蚀', value: 24, min: 0, max: 100, step: 1, force_step: true, editable_range_label: true, description: '锈色覆盖与缺陷周围扩张强度' },
+        paintLossSourceDensity: { type: 'range', label: '掉漆量', value: 28, min: 0, max: 100, step: 1, force_step: true, editable_range_label: true, description: '控制独立掉漆源点数量；单点颜色与扩散半径固定' },
+        corrosionSourceDensity: { type: 'range', label: '锈蚀量', value: 24, min: 0, max: 100, step: 1, force_step: true, editable_range_label: true, description: '控制独立锈蚀源点数量；单点颜色与扩散半径固定' },
+        diffusionSpeed: { type: 'range', label: '扩散速度', value: 100, min: 25, max: 200, step: 1, force_step: true, editable_range_label: true, description: '控制掉漆与锈蚀沿模型表面的扩散速率；会改变各阶段及最终覆盖范围' },
+        rustMaturationSpeed: { type: 'range', label: '锈蚀成熟速度', value: 100, min: 25, max: 200, step: 1, force_step: true, editable_range_label: true, description: '控制锈点到达后从浅锈变为深锈的速度，不改变覆盖范围' },
     };
     options.candidates.forEach(function (texture, index) {
         var count = options.inspection.faceCounts[texture.uuid] || 0;
@@ -157,14 +159,23 @@ function collectSelectedSources(primaryTexture, candidates, formData) {
 function collectFormValues(formData, primaryTexture, candidates, materialNames) {
     var sources = collectSelectedSources(primaryTexture, candidates, formData);
     var excludedMaterials = [];
+    var diffusionSpeed = formData.diffusionSpeed == null ? 100 : Number(formData.diffusionSpeed);
+    if (!isFinite(diffusionSpeed)) diffusionSpeed = 100;
+    diffusionSpeed = Math.max(25, Math.min(200, diffusionSpeed));
+    var rustMaturationSpeed = formData.rustMaturationSpeed == null
+        ? 100 : Number(formData.rustMaturationSpeed);
+    if (!isFinite(rustMaturationSpeed)) rustMaturationSpeed = 100;
+    rustMaturationSpeed = Math.max(25, Math.min(200, rustMaturationSpeed));
     materialNames.forEach(function (name, index) {
         if (formData['exclude_material_' + index]) excludedMaterials.push(name);
     });
     var settings = {
         seed: String(formData.seed == null ? '0' : formData.seed).trim() || '0',
         weatheringStrength: Math.max(0, Math.min(100, Number(formData.weatheringStrength) || 0)) / 100,
-        paintLossStrength: Math.max(0, Math.min(100, Number(formData.paintLossStrength) || 0)) / 100,
-        corrosionStrength: Math.max(0, Math.min(100, Number(formData.corrosionStrength) || 0)) / 100,
+        paintLossSourceDensity: Math.max(0, Math.min(100, Number(formData.paintLossSourceDensity) || 0)) / 100,
+        corrosionSourceDensity: Math.max(0, Math.min(100, Number(formData.corrosionSourceDensity) || 0)) / 100,
+        diffusionSpeed: diffusionSpeed / 100,
+        rustMaturationSpeed: rustMaturationSpeed / 100,
     };
     return { sources: sources, excludedMaterials: excludedMaterials, settings: settings };
 }
@@ -362,7 +373,8 @@ function showPreviewDialog(results, settings, surface, analysis, modelPreviews, 
 function beginGeneration(formData, formSpec) {
     var project = Project;
     var input = collectFormValues(formData, formSpec.primaryTexture, formSpec.candidates, formSpec.materialNames);
-    if (!input.settings.weatheringStrength && !input.settings.paintLossStrength && !input.settings.corrosionStrength) {
+    if (!input.settings.weatheringStrength && !input.settings.paintLossSourceDensity
+        && !input.settings.corrosionSourceDensity) {
         throw new Error('至少将一项做旧强度设为大于 0');
     }
 
@@ -528,6 +540,8 @@ module.exports = {
     showAgingTextureDialog: showAgingTextureDialog,
     showExportAgingTexturesDialog: showExportAgingTexturesDialog,
     _internals: {
+        buildSettingsForm: buildSettingsForm,
+        collectFormValues: collectFormValues,
         resolveSourceTextures: resolveSourceTextures,
         collectSelectedSources: collectSelectedSources,
         renderVehiclePreviews: renderVehiclePreviews,

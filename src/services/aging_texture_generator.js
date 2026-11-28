@@ -2,7 +2,9 @@
 
 var surfaceGraphService = require('./aging_surface_graph.js');
 var STAGE_COUNT = 16;
-var REFERENCE_PIXEL_DENSITY = 16;
+var REFERENCE_TEXELS_PER_BLOCK = 16;
+var REFERENCE_HASH_SUBDIVISIONS_PER_MODEL_UNIT = 16;
+var DEFAULT_BLOCK_SIZE = 16;
 var RUST_ONSET = 0;
 var RUST_MATURATION_DURATION = 3 / STAGE_COUNT;
 var PAINT_NUCLEATION_HAZARD = 0.3;
@@ -89,6 +91,18 @@ function normalizedStrength(value) {
     return clamp(number, 0, 1);
 }
 
+function normalizedSpeed(value) {
+    var number = Number(value);
+    if (!isFinite(number)) return 1;
+    return clamp(number, 0.25, 2);
+}
+
+function referenceTexelModelSize(surface) {
+    var blockSize = Number(surface && surface.blockSize);
+    if (!isFinite(blockSize) || blockSize <= 0) blockSize = DEFAULT_BLOCK_SIZE;
+    return blockSize / REFERENCE_TEXELS_PER_BLOCK;
+}
+
 function createFieldState(surface, seed) {
     var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.patches);
     var count = hasNodes ? surface.nodeCount : surface.mask.length;
@@ -102,7 +116,9 @@ function createFieldState(surface, seed) {
         up: new Float32Array(count),
         areaRatio: new Float32Array(count),
         chipClock: new Float32Array(count),
+        chipSource: new Float32Array(count),
         corrosionClock: new Float32Array(count),
+        corrosionSource: new Float32Array(count),
     };
     var seedValue = hashSeed(seed);
     var min = surface.bounds.min;
@@ -168,18 +184,21 @@ function fillFieldAt(surface, state, graph, index) {
         var geometricArea = Math.sqrt(crossX * crossX + crossY * crossY + crossZ * crossZ);
         if (isFinite(geometricArea) && geometricArea > 0) nodeArea = geometricArea;
     }
-    fields.areaRatio[index] = nodeArea * REFERENCE_PIXEL_DENSITY * REFERENCE_PIXEL_DENSITY;
+    var referenceTexelSize = referenceTexelModelSize(surface);
+    fields.areaRatio[index] = nodeArea / (referenceTexelSize * referenceTexelSize);
     var nodeNormal = samplePatch ? samplePatch.normal : [
         surface.normals[offset], surface.normals[offset + 1], surface.normals[offset + 2],
     ];
     var normalKey = Math.round((nodeNormal[0] + 1) * 2) * 25
         + Math.round((nodeNormal[1] + 1) * 2) * 5
         + Math.round((nodeNormal[2] + 1) * 2);
-    var clockX = Math.round(samplePosition[0] * REFERENCE_PIXEL_DENSITY);
-    var clockY = Math.round(samplePosition[1] * REFERENCE_PIXEL_DENSITY);
-    var clockZ = Math.round(samplePosition[2] * REFERENCE_PIXEL_DENSITY);
+    var clockX = Math.round(samplePosition[0] * REFERENCE_HASH_SUBDIVISIONS_PER_MODEL_UNIT);
+    var clockY = Math.round(samplePosition[1] * REFERENCE_HASH_SUBDIVISIONS_PER_MODEL_UNIT);
+    var clockZ = Math.round(samplePosition[2] * REFERENCE_HASH_SUBDIVISIONS_PER_MODEL_UNIT);
     fields.chipClock[index] = clamp(latticeValue(seed, clockX, clockY, clockZ, 101 + normalKey), 1e-7, 1 - 1e-7);
+    fields.chipSource[index] = latticeValue(seed, clockX, clockY, clockZ, 151 + normalKey);
     fields.corrosionClock[index] = clamp(latticeValue(seed, clockX, clockY, clockZ, 211 + normalKey), 1e-7, 1 - 1e-7);
+    fields.corrosionSource[index] = latticeValue(seed, clockX, clockY, clockZ, 251 + normalKey);
     fields.edge[index] = state.hasNodes
         ? (graph ? graph.edgeRisk[index] : 0)
         : clamp(1 - surface.edgeDistance[samplePixel] * localPixelDensity / 3.5, 0, 1);
@@ -207,57 +226,66 @@ async function buildFieldsAsync(surface, seed, graph, shouldCancel, onProgress) 
     return state.fields;
 }
 
-function spreadDistanceFor(strength, effect) {
-    var referencePixels = effect === 'paintLoss' ? 1 + strength * 12 : 1 + strength * 10;
-    return referencePixels / REFERENCE_PIXEL_DENSITY;
+function spreadRateFor(effect, diffusionSpeed, surface) {
+    var referencePixels = effect === 'paintLoss' ? 13 : 11;
+    return referencePixels * referenceTexelModelSize(surface) * normalizedSpeed(diffusionSpeed);
 }
 
 function makeTraversable(surface, referencePixels) {
-    var traversable = new Uint8Array(surface.nodeCount);
-    for (var node = 0; node < surface.nodeCount; node++) {
-        var pixelOffset = surface.nodePixelIndex[node] * 4;
-        traversable[node] = referencePixels[pixelOffset + 3] === 0 ? 0 : 1;
+    var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.patches);
+    var count = hasNodes ? surface.nodeCount : surface.mask.length;
+    var traversable = new Uint8Array(count);
+    for (var node = 0; node < count; node++) {
+        var pixelIndex = hasNodes ? surface.nodePixelIndex[node] : node;
+        var pixelOffset = pixelIndex * 4;
+        traversable[node] = surface.mask[pixelIndex] && referencePixels[pixelOffset + 3] !== 0 ? 1 : 0;
     }
     return traversable;
 }
 
-function makePaintLossSeeds(fields, strength, traversable) {
+function sourceSeedTime(selection, clock, hazard) {
+    if (!(hazard > 0) || !(selection < 1 - Math.exp(-hazard))) return -1;
+    return 1 - clamp(Number(clock), 1e-7, 1 - 1e-7);
+}
+
+function makePaintLossSeeds(fields, sourceDensity, traversable) {
     var seeds = new Float32Array(fields.chips.length);
     seeds.fill(-1);
-    if (!(strength > 0)) return seeds;
+    if (!(sourceDensity > 0)) return seeds;
     for (var node = 0; node < seeds.length; node++) {
         if (traversable && !traversable[node]) continue;
         var score = fields.chips[node] + (fields.texelGrain[node] - 0.5) * 0.1 + fields.edge[node] * 0.26;
         var susceptibility = clamp(0.25 + score * 0.95 + fields.edge[node] * 0.2, 0.1, 1.8);
-        var hazard = PAINT_NUCLEATION_HAZARD * Math.pow(strength, 3) * susceptibility
+        var hazard = PAINT_NUCLEATION_HAZARD * Math.pow(sourceDensity, 3) * susceptibility
             * (fields.areaRatio ? fields.areaRatio[node] : 1);
-        seeds[node] = exponentialEventTime(fields.chipClock ? fields.chipClock[node] : fields.texelGrain[node], hazard);
+        var selection = fields.chipSource ? fields.chipSource[node] : 0;
+        var clock = fields.chipClock ? fields.chipClock[node] : fields.texelGrain[node];
+        seeds[node] = sourceSeedTime(selection, clock, hazard);
     }
     return seeds;
 }
 
-function makeCorrosionSeeds(fields, paintLossArrival, paintLossStrength, corrosionStrength) {
+function makeCorrosionSeeds(fields, paintLossArrival, paintLossEnabled, sourceDensity, traversable) {
     var seeds = new Float32Array(fields.corrosion.length);
     seeds.fill(-1);
-    if (!(corrosionStrength > 0)) return seeds;
+    if (!(sourceDensity > 0)) return seeds;
     for (var node = 0; node < seeds.length; node++) {
+        if (traversable && !traversable[node]) continue;
         var score = fields.corrosion[node] * 0.65 + fields.chips[node] * 0.25
             + fields.edge[node] * CORROSION_EDGE_SCORE_WEIGHT + (fields.texelGrain[node] - 0.5) * 0.06;
         var susceptibility = clamp(0.3 + score * 1.1
             + fields.edge[node] * CORROSION_EDGE_SUSCEPTIBILITY_WEIGHT, 0.1, 1.8);
-        var hazard = CORROSION_NUCLEATION_HAZARD * Math.pow(corrosionStrength, 3.2) * susceptibility
+        var hazard = CORROSION_NUCLEATION_HAZARD * Math.pow(sourceDensity, 3.2) * susceptibility
             * (fields.areaRatio ? fields.areaRatio[node] : 1);
-        var independentTime = exponentialEventTime(
-            fields.corrosionClock ? fields.corrosionClock[node] : fields.texelGrain[node],
-            hazard,
-        );
+        var selection = fields.corrosionSource ? fields.corrosionSource[node] : 0;
+        var clock = fields.corrosionClock ? fields.corrosionClock[node] : fields.texelGrain[node];
+        var independentTime = sourceSeedTime(selection, clock, hazard);
         if (independentTime >= 0) {
             seeds[node] = RUST_ONSET + independentTime * (1 - RUST_ONSET);
         }
-        if (paintLossStrength > 0) {
+        if (paintLossEnabled) {
             if (isFinite(paintLossArrival[node]) && paintLossArrival[node] >= 0 && paintLossArrival[node] <= 1) {
-                var chipRustTime = Math.min(1, Math.max(RUST_ONSET, paintLossArrival[node])
-                    + 0.035 + (1 - corrosionStrength) * 0.1);
+                var chipRustTime = Math.min(1, Math.max(RUST_ONSET, paintLossArrival[node]) + 0.035);
                 if (seeds[node] < 0 || chipRustTime < seeds[node]) seeds[node] = chipRustTime;
             }
         }
@@ -265,14 +293,7 @@ function makeCorrosionSeeds(fields, paintLossArrival, paintLossStrength, corrosi
     return seeds;
 }
 
-function exponentialEventTime(uniform, hazard) {
-    if (!(hazard > 0)) return -1;
-    var clock = clamp(Number(uniform), 1e-7, 1 - 1e-7);
-    var time = -Math.log(clock) / hazard;
-    return time <= 1 ? time : -1;
-}
-
-function rustAppearance(maturity, detail, strength) {
+function rustAppearance(maturity, detail) {
     var rustMaturity = clamp(maturity, 0, 1);
     var freshR = 176 + detail * 26;
     var freshG = 96 + detail * 25;
@@ -284,57 +305,50 @@ function rustAppearance(maturity, detail, strength) {
         r: freshR + (deepR - freshR) * rustMaturity,
         g: freshG + (deepG - freshG) * rustMaturity,
         b: freshB + (deepB - freshB) * rustMaturity,
-        amount: strength * (0.15 + rustMaturity * 0.8),
+        amount: 0.15 + rustMaturity * 0.8,
     };
+}
+
+function seedArrivals(seeds, traversable) {
+    var arrivals = new Float32Array(seeds.length);
+    arrivals.fill(Infinity);
+    for (var i = 0; i < seeds.length; i++) {
+        if (seeds[i] >= 0 && (!traversable || traversable[i])) arrivals[i] = seeds[i];
+    }
+    return arrivals;
 }
 
 function prepareDamageFields(surface, graph, fields, settings, referencePixels) {
     var traversable = makeTraversable(surface, referencePixels);
-    var paintLossSeeds = makePaintLossSeeds(fields, settings.paintLossStrength, traversable);
-    var paintLossArrival = surfaceGraphService.computeArrivalTimes(
-        surface,
-        graph,
-        paintLossSeeds,
-        spreadDistanceFor(settings.paintLossStrength, 'paintLoss'),
-        traversable,
-        1,
-    );
-    var corrosionSeeds = makeCorrosionSeeds(fields, paintLossArrival, settings.paintLossStrength, settings.corrosionStrength);
-    var corrosionArrival = surfaceGraphService.computeArrivalTimes(
-        surface,
-        graph,
-        corrosionSeeds,
-        spreadDistanceFor(settings.corrosionStrength, 'corrosion'),
-        traversable,
-        1,
-    );
+    var paintLossSeeds = makePaintLossSeeds(fields, settings.paintLossSourceDensity, traversable);
+    var paintLossArrival = graph
+        ? surfaceGraphService.computeArrivalTimes(surface, graph, paintLossSeeds,
+            spreadRateFor('paintLoss', settings.diffusionSpeed, surface), traversable, 1)
+        : seedArrivals(paintLossSeeds, traversable);
+    var corrosionSeeds = makeCorrosionSeeds(fields, paintLossArrival,
+        settings.paintLossSourceDensity > 0, settings.corrosionSourceDensity, traversable);
+    var corrosionArrival = graph
+        ? surfaceGraphService.computeArrivalTimes(surface, graph, corrosionSeeds,
+            spreadRateFor('corrosion', settings.diffusionSpeed, surface), traversable, 1)
+        : seedArrivals(corrosionSeeds, traversable);
     return { paintLossArrival: paintLossArrival, corrosionArrival: corrosionArrival };
 }
 
 async function prepareDamageFieldsAsync(surface, graph, fields, settings, referencePixels, shouldCancel, onProgress) {
     var traversable = makeTraversable(surface, referencePixels);
-    var paintLossSeeds = makePaintLossSeeds(fields, settings.paintLossStrength, traversable);
-    var paintLossArrival = await surfaceGraphService.computeArrivalTimesAsync(
-        surface,
-        graph,
-        paintLossSeeds,
-        spreadDistanceFor(settings.paintLossStrength, 'paintLoss'),
-        traversable,
-        function (value) { if (onProgress) onProgress(value * 0.45, '计算掉漆扩散'); },
-        1,
-        shouldCancel,
-    );
-    var corrosionSeeds = makeCorrosionSeeds(fields, paintLossArrival, settings.paintLossStrength, settings.corrosionStrength);
-    var corrosionArrival = await surfaceGraphService.computeArrivalTimesAsync(
-        surface,
-        graph,
-        corrosionSeeds,
-        spreadDistanceFor(settings.corrosionStrength, 'corrosion'),
-        traversable,
-        function (value) { if (onProgress) onProgress(0.45 + value * 0.55, '计算锈蚀扩散'); },
-        1,
-        shouldCancel,
-    );
+    var paintLossSeeds = makePaintLossSeeds(fields, settings.paintLossSourceDensity, traversable);
+    var paintLossArrival = graph
+        ? await surfaceGraphService.computeArrivalTimesAsync(surface, graph, paintLossSeeds,
+            spreadRateFor('paintLoss', settings.diffusionSpeed, surface), traversable,
+            function (value) { if (onProgress) onProgress(value * 0.45, '计算掉漆扩散'); }, 1, shouldCancel)
+        : seedArrivals(paintLossSeeds, traversable);
+    var corrosionSeeds = makeCorrosionSeeds(fields, paintLossArrival,
+        settings.paintLossSourceDensity > 0, settings.corrosionSourceDensity, traversable);
+    var corrosionArrival = graph
+        ? await surfaceGraphService.computeArrivalTimesAsync(surface, graph, corrosionSeeds,
+            spreadRateFor('corrosion', settings.diffusionSpeed, surface), traversable,
+            function (value) { if (onProgress) onProgress(0.45 + value * 0.55, '计算锈蚀扩散'); }, 1, shouldCancel)
+        : seedArrivals(corrosionSeeds, traversable);
     return { paintLossArrival: paintLossArrival, corrosionArrival: corrosionArrival };
 }
 
@@ -373,9 +387,8 @@ function generateStage(sourcePixels, surface, fields, settings, stage, damage, s
     var end = Number.isInteger(endNode) ? Math.min(endNode, count) : count;
     var progress = stage / STAGE_COUNT;
     var weathering = settings.weatheringStrength;
-    var paintLoss = settings.paintLossStrength;
-    var corrosion = settings.corrosionStrength;
-    var rustProgress = progress;
+    var paintLoss = settings.paintLossSourceDensity;
+    var corrosion = settings.corrosionSourceDensity;
     var coveredPixels = 0;
 
     for (var i = start; i < end; i++) {
@@ -409,39 +422,28 @@ function generateStage(sourcePixels, surface, fields, settings, stage, damage, s
             }
         }
 
-        var chipScore = fields.chips[i] + (fields.texelGrain[i] - 0.5) * 0.1 + fields.edge[i] * 0.22;
-        var chipThreshold = 1.04 - paintLoss * progress * 0.78;
-        var chipActive = damage
-            ? paintLoss > 0 && damage.paintLossArrival[i] <= progress
-            : paintLoss > 0 && chipScore > chipThreshold;
+        var chipActive = !!(damage && paintLoss > 0 && damage.paintLossArrival[i] <= progress);
         if (chipActive) {
             effectActive = true;
-            var chipAge = damage
-                ? clamp((progress - damage.paintLossArrival[i]) / Math.max(0.08, 1 - damage.paintLossArrival[i]), 0, 1)
-                : clamp((chipScore - chipThreshold) / Math.max(0.12, 1.45 - chipThreshold), 0, 1);
+            var chipAge = clamp((progress - damage.paintLossArrival[i])
+                / Math.max(0.08, 1 - damage.paintLossArrival[i]), 0, 1);
             var metal = 183 + fields.detail[i] * 43;
             var metalR = metal + 9;
             var metalG = metal + 13;
             var metalB = metal + 17;
-            var metalAmount = paintLoss * (0.78 + chipAge * 0.22);
+            var metalAmount = 0.78 + chipAge * 0.22;
             r += (metalR - r) * metalAmount;
             g += (metalG - g) * metalAmount;
             b += (metalB - b) * metalAmount;
         }
 
-        if (corrosion > 0 && rustProgress > 0) {
-            var rustScore = fields.corrosion[i] * 0.62 + fields.chips[i] * 0.3
-                + (fields.texelGrain[i] - 0.5) * 0.08 + fields.edge[i] * 0.1;
-            var rustThreshold = 0.98 - corrosion * rustProgress * 0.68;
-            var rustActive = damage
-                ? damage.corrosionArrival[i] <= progress
-                : rustScore > rustThreshold;
+        if (corrosion > 0 && progress > 0) {
+            var rustActive = !!(damage && damage.corrosionArrival[i] <= progress);
             if (rustActive) {
                 effectActive = true;
-                var rustMaturity = damage
-                    ? clamp((progress - damage.corrosionArrival[i]) / RUST_MATURATION_DURATION, 0, 1)
-                    : clamp((rustScore - rustThreshold) / Math.max(0.12, 1.2 - rustThreshold), 0, 1);
-                var appearance = rustAppearance(rustMaturity, fields.detail[i], corrosion);
+                var rustMaturity = clamp((progress - damage.corrosionArrival[i])
+                    * normalizedSpeed(settings.rustMaturationSpeed) / RUST_MATURATION_DURATION, 0, 1);
+                var appearance = rustAppearance(rustMaturity, fields.detail[i]);
                 r += (appearance.r - r) * appearance.amount;
                 g += (appearance.g - g) * appearance.amount;
                 b += (appearance.b - b) * appearance.amount;
@@ -494,10 +496,12 @@ function generateAgingStages(sources, surface, options) {
     var settings = {
         seed: String(options.seed == null ? '0' : options.seed),
         weatheringStrength: normalizedStrength(options.weatheringStrength),
-        paintLossStrength: normalizedStrength(options.paintLossStrength),
-        corrosionStrength: normalizedStrength(options.corrosionStrength),
+        paintLossSourceDensity: normalizedStrength(options.paintLossSourceDensity),
+        corrosionSourceDensity: normalizedStrength(options.corrosionSourceDensity),
+        diffusionSpeed: normalizedSpeed(options.diffusionSpeed),
+        rustMaturationSpeed: normalizedSpeed(options.rustMaturationSpeed),
     };
-    if (!settings.weatheringStrength && !settings.paintLossStrength && !settings.corrosionStrength) {
+    if (!settings.weatheringStrength && !settings.paintLossSourceDensity && !settings.corrosionSourceDensity) {
         throw new Error('至少将一项做旧强度设为大于 0');
     }
 
@@ -506,10 +510,10 @@ function generateAgingStages(sources, surface, options) {
     if (surface.nodeCount > (surface.surfaceNodeLimit || 1048576)) {
         throw new Error('模型表面像素实例超过生成上限；请减少重叠 UV 面或降低贴图分辨率。');
     }
-    var graph = hasNodes && (settings.paintLossStrength > 0 || settings.corrosionStrength > 0)
+    var graph = hasNodes && (settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0)
         ? surfaceGraphService.buildSurfaceGraph(surface) : null;
     var fields = buildFields(surface, settings.seed, graph);
-    var damage = graph
+    var damage = settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0
         ? prepareDamageFields(surface, graph, fields, settings, sourceList[0].data)
         : null;
     return sourceList.map(function (source) {
@@ -537,10 +541,12 @@ async function generateAgingStagesAsync(sources, surface, options, onProgress) {
     var settings = {
         seed: String(options.seed == null ? '0' : options.seed),
         weatheringStrength: normalizedStrength(options.weatheringStrength),
-        paintLossStrength: normalizedStrength(options.paintLossStrength),
-        corrosionStrength: normalizedStrength(options.corrosionStrength),
+        paintLossSourceDensity: normalizedStrength(options.paintLossSourceDensity),
+        corrosionSourceDensity: normalizedStrength(options.corrosionSourceDensity),
+        diffusionSpeed: normalizedSpeed(options.diffusionSpeed),
+        rustMaturationSpeed: normalizedSpeed(options.rustMaturationSpeed),
     };
-    if (!settings.weatheringStrength && !settings.paintLossStrength && !settings.corrosionStrength) {
+    if (!settings.weatheringStrength && !settings.paintLossSourceDensity && !settings.corrosionSourceDensity) {
         throw new Error('至少将一项做旧强度设为大于 0');
     }
 
@@ -550,13 +556,13 @@ async function generateAgingStagesAsync(sources, surface, options, onProgress) {
         throw new Error('模型表面像素实例超过生成上限；请减少重叠 UV 面或降低贴图分辨率。');
     }
     var shouldCancel = typeof options.shouldCancel === 'function' ? options.shouldCancel : null;
-    var graph = hasNodes && (settings.paintLossStrength > 0 || settings.corrosionStrength > 0)
+    var graph = hasNodes && (settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0)
         ? surfaceGraphService.buildSurfaceGraph(surface) : null;
     if (shouldCancel && shouldCancel()) throw new Error('做旧贴图生成已取消');
     var fields = await buildFieldsAsync(surface, settings.seed, graph, shouldCancel, function (value, message) {
         if (typeof onProgress === 'function') onProgress(0.02 + value * 0.18, message);
     });
-    var damage = graph
+    var damage = settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0
         ? await prepareDamageFieldsAsync(surface, graph, fields, settings, sourceList[0].data, shouldCancel,
             function (value, message) {
                 if (typeof onProgress === 'function') onProgress(0.2 + value * 0.3, message);
@@ -606,9 +612,12 @@ module.exports = {
         makePaintLossSeeds: makePaintLossSeeds,
         makeCorrosionSeeds: makeCorrosionSeeds,
         rustAppearance: rustAppearance,
-        spreadDistanceFor: spreadDistanceFor,
+        spreadRateFor: spreadRateFor,
         validateSources: validateSources,
         pixelWavelengthFrequencies: pixelWavelengthFrequencies,
+        normalizedSpeed: normalizedSpeed,
+        sourceSeedTime: sourceSeedTime,
+        seedArrivals: seedArrivals,
         generateStage: generateStage,
         generateStageAsync: generateStageAsync,
         countAlphaMismatches: countAlphaMismatches,
