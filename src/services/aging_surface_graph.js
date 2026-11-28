@@ -1,8 +1,8 @@
 'use strict';
 
-var MAX_EDGE_PAIR_CHECKS = 1000000;
+var MAX_EDGE_PAIR_CHECKS = 8000000;
 var MAX_EDGE_CANDIDATE_PAIRS = 250000;
-var MAX_EDGE_MATCHES = 50000;
+var MAX_EDGE_MATCHES = 150000;
 var MAX_SEAM_LINKS = 1000000;
 
 function distance3(a, b) {
@@ -92,6 +92,55 @@ function edgeBounds(edge) {
     };
 }
 
+function edgeCenter(edge, axis) {
+    return (edge.bounds.min[axis] + edge.bounds.max[axis]) * 0.5;
+}
+
+function edgeSplitAxis(edges, start, end) {
+    var bestAxis = 0;
+    var bestSpan = -1;
+    for (var axis = 0; axis < 3; axis++) {
+        var min = Infinity;
+        var max = -Infinity;
+        for (var i = start; i < end; i++) {
+            var center = edgeCenter(edges[i], axis);
+            min = Math.min(min, center);
+            max = Math.max(max, center);
+        }
+        if (max - min > bestSpan) {
+            bestSpan = max - min;
+            bestAxis = axis;
+        }
+    }
+    return bestAxis;
+}
+
+function buildEdgeIndex(edges, start, end) {
+    var count = end - start;
+    if (count === 1) return { bounds: edges[start].bounds, count: count, edge: edges[start] };
+    // Median splits stay balanced even when many edges have identical centers.
+    var axis = edgeSplitAxis(edges, start, end);
+    var sorted = edges.slice(start, end).sort(function (a, b) { return edgeCenter(a, axis) - edgeCenter(b, axis); });
+    for (var i = 0; i < count; i++) edges[start + i] = sorted[i];
+    var mid = start + (count >> 1);
+    var left = buildEdgeIndex(edges, start, mid);
+    var right = buildEdgeIndex(edges, mid, end);
+    var min = [];
+    var max = [];
+    for (i = 0; i < 3; i++) {
+        min[i] = Math.min(left.bounds.min[i], right.bounds.min[i]);
+        max[i] = Math.max(left.bounds.max[i], right.bounds.max[i]);
+    }
+    return { bounds: { min: min, max: max }, count: count, left: left, right: right };
+}
+
+function boundsOverlap(a, b, tolerance) {
+    for (var axis = 0; axis < 3; axis++) {
+        if (a.max[axis] < b.min[axis] - tolerance || b.max[axis] < a.min[axis] - tolerance) return false;
+    }
+    return true;
+}
+
 function edgeParameter(point, origin, direction, length) {
     return dot3(subtract3(point, origin), direction);
 }
@@ -141,16 +190,11 @@ function nearestSample(samples, parameter, cursor) {
     return best;
 }
 
-function makeEdgeMatch(a, b, surface, tolerance) {
-    if (a.patch === b.patch) return null;
-    var vectorA = subtract3(a.b, a.a);
-    var vectorB = subtract3(b.b, b.a);
-    var lengthA = Math.sqrt(dot3(vectorA, vectorA));
-    var lengthB = Math.sqrt(dot3(vectorB, vectorB));
-    if (lengthA <= tolerance || lengthB <= tolerance) return null;
-    var directionA = scale3(vectorA, 1 / lengthA);
-    var directionB = scale3(vectorB, 1 / lengthB);
-    if (Math.abs(dot3(directionA, directionB)) < 0.9999) return null;
+function makeEdgeMatch(a, b, tolerance) {
+    var lengthA = a.length;
+    var lengthB = b.length;
+    var directionA = a.direction;
+    var directionB = b.direction;
     if (pointLineDistance(b.a, a.a, directionA, lengthA) > tolerance
         || pointLineDistance(b.b, a.a, directionA, lengthA) > tolerance) return null;
 
@@ -169,7 +213,6 @@ function makeEdgeMatch(a, b, surface, tolerance) {
         a.a[1] + directionA[1] * high,
         a.a[2] + directionA[2] * high,
     ];
-    var directionB = scale3(vectorB, 1 / lengthB);
     var bStart = edgeParameter(overlapStart, b.a, directionB, lengthB);
     var bEnd = edgeParameter(overlapEnd, b.a, directionB, lengthB);
 
@@ -195,10 +238,8 @@ function makeEdgeMatch(a, b, surface, tolerance) {
 
 function appendSeamLinks(match, surface, links) {
     if (!patchEligible(match.edgeA.patch) || !patchEligible(match.edgeB.patch)) return;
-    var vector = subtract3(match.edgeA.b, match.edgeA.a);
-    var length = Math.sqrt(dot3(vector, vector));
-    if (!length) return;
-    var direction = scale3(vector, 1 / length);
+    var length = match.edgeA.length;
+    var direction = match.edgeA.direction;
     var samplesA = edgeSamples(match.edgeA, surface, match.edgeA.a, direction, length,
         match.intervalA.low, match.intervalA.high, match.tolerance);
     var samplesB = edgeSamples(match.edgeB, surface, match.edgeA.a, direction, length,
@@ -226,6 +267,7 @@ function appendSeamLinks(match, surface, links) {
 }
 
 function buildSeamLinks(surface) {
+    var tolerance = modelTolerance(surface);
     var edges = [];
     surface.patches.forEach(function (patch) {
         patch.edges.forEach(function (edge) {
@@ -233,97 +275,90 @@ function buildSeamLinks(surface) {
             edge.risk = 0.25;
             edge.id = edges.length;
             edge.bounds = edgeBounds(edge);
+            var vector = subtract3(edge.b, edge.a);
+            edge.length = Math.sqrt(dot3(vector, vector));
+            edge.direction = edge.length > tolerance ? scale3(vector, 1 / edge.length) : null;
             edges.push(edge);
         });
     });
 
-    var extents = [0, 1, 2].map(function (axis) {
-        var min = Infinity;
-        var max = -Infinity;
-        edges.forEach(function (edge) {
-            var center = (edge.bounds.min[axis] + edge.bounds.max[axis]) * 0.5;
-            min = Math.min(min, center);
-            max = Math.max(max, center);
-        });
-        return max - min;
-    });
-    var axis = extents.indexOf(Math.max.apply(Math, extents));
-    var sorted = edges.slice().sort(function (a, b) {
+    var axis = edgeSplitAxis(edges, 0, edges.length);
+    function compareSweepOrder(a, b) {
         return a.bounds.min[axis] - b.bounds.min[axis] || a.id - b.id;
-    });
-    var tolerance = modelTolerance(surface);
+    }
     var matches = [];
     var candidatePairCount = 0;
     var pairCheckCount = 0;
 
-    var active = [];
-    for (var i = 0; i < sorted.length; i++) {
-        var current = sorted[i];
-        var stillActive = [];
-        for (var activeIndex = 0; activeIndex < active.length; activeIndex++) {
-            pairCheckCount++;
-            if (pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
-                throw new Error('模型边界空间索引检查超过首版上限 ' + MAX_EDGE_PAIR_CHECKS.toLocaleString()
-                    + '；请简化高度重叠或超长边界的几何。');
-            }
-            var activeEdge = active[activeIndex];
-            if (activeEdge.bounds.max[axis] >= current.bounds.min[axis] - tolerance) stillActive.push(activeEdge);
+    function visitPair(a, b) {
+        if (a === b) {
+            if (a.edge) return;
+            visitPair(a.left, a.left);
+            visitPair(a.left, a.right);
+            visitPair(a.right, a.right);
+            return;
         }
-        active = stillActive;
-        for (var j = 0; j < active.length; j++) {
-            pairCheckCount++;
-            if (pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
-                throw new Error('模型边界空间索引检查超过首版上限 ' + MAX_EDGE_PAIR_CHECKS.toLocaleString()
-                    + '；请简化高度重叠或超长边界的几何。');
-            }
-            var candidate = active[j];
-            var overlaps = true;
-            for (var otherAxis = 0; otherAxis < 3; otherAxis++) {
-                if (otherAxis === axis) continue;
-                if (candidate.bounds.max[otherAxis] < current.bounds.min[otherAxis] - tolerance
-                    || current.bounds.max[otherAxis] < candidate.bounds.min[otherAxis] - tolerance) {
-                    overlaps = false;
-                    break;
-                }
-            }
-            if (!overlaps) continue;
-            candidatePairCount++;
-            if (candidatePairCount > MAX_EDGE_CANDIDATE_PAIRS) {
-                throw new Error('模型边界候选配对超过首版上限 ' + MAX_EDGE_CANDIDATE_PAIRS.toLocaleString()
+        if (++pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
+            throw new Error('模型三维边界索引检查超过上限 ' + MAX_EDGE_PAIR_CHECKS.toLocaleString()
+                + '；请检查高度重叠或超长边界。');
+        }
+        if (!boundsOverlap(a.bounds, b.bounds, tolerance)) return;
+        if (a.edge && b.edge) {
+            var edgeA = a.edge;
+            var edgeB = b.edge;
+            if (edgeA.patch === edgeB.patch || !edgeA.direction || !edgeB.direction
+                || Math.abs(dot3(edgeA.direction, edgeB.direction)) < 0.9999) return;
+            if (++candidatePairCount > MAX_EDGE_CANDIDATE_PAIRS) {
+                throw new Error('模型边界平行候选配对超过上限 ' + MAX_EDGE_CANDIDATE_PAIRS.toLocaleString()
                     + '；几何重叠过多，无法在交互预算内可靠构图。');
             }
-            var match = makeEdgeMatch(candidate, current, surface, tolerance);
+            // Keep the previous sweep orientation for near-collinear edges and crease risk.
+            var match = compareSweepOrder(edgeA, edgeB) < 0
+                ? makeEdgeMatch(edgeA, edgeB, tolerance) : makeEdgeMatch(edgeB, edgeA, tolerance);
             if (match) {
                 matches.push(match);
                 if (matches.length > MAX_EDGE_MATCHES) {
-                    throw new Error('有效几何接缝超过首版上限 ' + MAX_EDGE_MATCHES.toLocaleString()
+                    throw new Error('几何接缝候选超过上限 ' + MAX_EDGE_MATCHES.toLocaleString()
                         + '；请检查模型中是否存在大量重叠或非流形边界。');
                 }
             }
+        } else if (a.count >= b.count) {
+            visitPair(a.left, b);
+            visitPair(a.right, b);
+        } else {
+            visitPair(a, b.left);
+            visitPair(a, b.right);
         }
-        active.push(current);
     }
+    var indexed = edges.filter(function (edge) { return edge.direction; });
+    if (indexed.length) {
+        var root = buildEdgeIndex(indexed, 0, indexed.length);
+        visitPair(root, root);
+    }
+    // Preserve which cost wins when several geometric edges give the same pixel link.
+    matches.sort(function (a, b) {
+        return compareSweepOrder(a.edgeB, b.edgeB) || compareSweepOrder(a.edgeA, b.edgeA);
+    });
 
     // Reject overlapping competing incidences, while allowing adjacent T-junction intervals.
     var ambiguous = Object.create(null);
     var incidence = new Map();
     matches.forEach(function (match, index) {
-        [[match.edgeA, match.intervalA, match.edgeB], [match.edgeB, match.intervalB, match.edgeA]].forEach(function (entry) {
+        [[match.edgeA, match.intervalA], [match.edgeB, match.intervalB]].forEach(function (entry) {
             if (!incidence.has(entry[0])) incidence.set(entry[0], []);
-            incidence.get(entry[0]).push({ index: index, interval: entry[1], other: entry[2] });
+            incidence.get(entry[0]).push({ index: index, interval: entry[1] });
         });
     });
     incidence.forEach(function (entries) {
         entries.sort(function (a, b) { return a.interval.low - b.interval.low || a.interval.high - b.interval.high; });
-        var active = [];
+        // Earlier intervals that are still active already overlapped the longest one.
+        var farthest = null;
         entries.forEach(function (entry) {
-            active = active.filter(function (candidate) { return candidate.interval.high > entry.interval.low + tolerance; });
-            active.forEach(function (candidate) {
-                if (candidate.other === entry.other) return;
-                ambiguous[candidate.index] = true;
+            if (farthest && farthest.interval.high > entry.interval.low + tolerance) {
+                ambiguous[farthest.index] = true;
                 ambiguous[entry.index] = true;
-            });
-            active.push(entry);
+            }
+            if (!farthest || entry.interval.high > farthest.interval.high) farthest = entry;
         });
     });
 
@@ -561,7 +596,6 @@ module.exports = {
     computeArrivalTimes: computeArrivalTimes,
     computeArrivalTimesAsync: computeArrivalTimesAsync,
     _internals: {
-        makeEdgeMatch: makeEdgeMatch,
         edgeSamples: edgeSamples,
         MinHeap: MinHeap,
         distance3: distance3,

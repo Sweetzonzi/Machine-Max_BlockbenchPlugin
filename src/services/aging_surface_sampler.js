@@ -239,11 +239,12 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
             else if (cube.mesh && typeof cube.mesh.updateMatrixWorld === 'function') cube.mesh.updateMatrixWorld(true);
             if (updatedCubes) updatedCubes.add(cube);
         }
+        // Blockbench takes atlas UVs, not normalized face coordinates.
         var corners = [
-            localPointToWorld(cube, face.UVToLocal([0, 0])),
-            localPointToWorld(cube, face.UVToLocal([1, 0])),
-            localPointToWorld(cube, face.UVToLocal([1, 1])),
-            localPointToWorld(cube, face.UVToLocal([0, 1])),
+            localPointToWorld(cube, face.UVToLocal([uv[0], uv[1]])),
+            localPointToWorld(cube, face.UVToLocal([uv[2], uv[1]])),
+            localPointToWorld(cube, face.UVToLocal([uv[2], uv[3]])),
+            localPointToWorld(cube, face.UVToLocal([uv[0], uv[3]])),
         ];
         var center = [0, 1, 2].map(function (axis) {
             return (corners[0][axis] + corners[1][axis] + corners[2][axis] + corners[3][axis]) / 4;
@@ -355,7 +356,11 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
                 var index = ySample.pixel * width + xSample.pixel;
                 if (!record.eligible) return;
 
-                var point = localPointToWorld(record.cube, record.face.UVToLocal([xSample.coordinate, ySample.coordinate]));
+                var point = [
+                    patch.origin[0] + patch.stepU[0] * localX + patch.stepV[0] * localY,
+                    patch.origin[1] + patch.stepU[1] * localX + patch.stepV[1] * localY,
+                    patch.origin[2] + patch.stepU[2] * localX + patch.stepV[2] * localY,
+                ];
                 if (mask[index]) {
                     var previousNode = outputWinnerNode[index];
                     var previousPatch = patches[nodePatch[previousNode]];

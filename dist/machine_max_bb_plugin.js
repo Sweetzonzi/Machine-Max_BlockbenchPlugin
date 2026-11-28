@@ -30231,10 +30231,10 @@
             if (updatedCubes) updatedCubes.add(cube);
           }
           var corners = [
-            localPointToWorld(cube, face.UVToLocal([0, 0])),
-            localPointToWorld(cube, face.UVToLocal([1, 0])),
-            localPointToWorld(cube, face.UVToLocal([1, 1])),
-            localPointToWorld(cube, face.UVToLocal([0, 1]))
+            localPointToWorld(cube, face.UVToLocal([uv[0], uv[1]])),
+            localPointToWorld(cube, face.UVToLocal([uv[2], uv[1]])),
+            localPointToWorld(cube, face.UVToLocal([uv[2], uv[3]])),
+            localPointToWorld(cube, face.UVToLocal([uv[0], uv[3]]))
           ];
           var center = [0, 1, 2].map(function(axis) {
             return (corners[0][axis] + corners[1][axis] + corners[2][axis] + corners[3][axis]) / 4;
@@ -30343,7 +30343,11 @@
             plan.xSamples.forEach(function(xSample, localX) {
               var index = ySample.pixel * width + xSample.pixel;
               if (!record.eligible) return;
-              var point = localPointToWorld(record.cube, record.face.UVToLocal([xSample.coordinate, ySample.coordinate]));
+              var point = [
+                patch.origin[0] + patch.stepU[0] * localX + patch.stepV[0] * localY,
+                patch.origin[1] + patch.stepU[1] * localX + patch.stepV[1] * localY,
+                patch.origin[2] + patch.stepU[2] * localX + patch.stepV[2] * localY
+              ];
               if (mask[index]) {
                 var previousNode = outputWinnerNode[index];
                 var previousPatch = patches[nodePatch[previousNode]];
@@ -30473,9 +30477,9 @@
       init_define_BUILTIN_PACK_META();
       init_define_BUILTIN_SUBSYSTEMS();
       init_define_SCHEMAS();
-      var MAX_EDGE_PAIR_CHECKS = 1e6;
+      var MAX_EDGE_PAIR_CHECKS = 8e6;
       var MAX_EDGE_CANDIDATE_PAIRS = 25e4;
-      var MAX_EDGE_MATCHES = 5e4;
+      var MAX_EDGE_MATCHES = 15e4;
       var MAX_SEAM_LINKS = 1e6;
       function distance3(a, b) {
         var x = a[0] - b[0];
@@ -30554,6 +30558,52 @@
           max: [Math.max(edge.a[0], edge.b[0]), Math.max(edge.a[1], edge.b[1]), Math.max(edge.a[2], edge.b[2])]
         };
       }
+      function edgeCenter(edge, axis) {
+        return (edge.bounds.min[axis] + edge.bounds.max[axis]) * 0.5;
+      }
+      function edgeSplitAxis(edges, start, end) {
+        var bestAxis = 0;
+        var bestSpan = -1;
+        for (var axis = 0; axis < 3; axis++) {
+          var min = Infinity;
+          var max = -Infinity;
+          for (var i = start; i < end; i++) {
+            var center = edgeCenter(edges[i], axis);
+            min = Math.min(min, center);
+            max = Math.max(max, center);
+          }
+          if (max - min > bestSpan) {
+            bestSpan = max - min;
+            bestAxis = axis;
+          }
+        }
+        return bestAxis;
+      }
+      function buildEdgeIndex(edges, start, end) {
+        var count = end - start;
+        if (count === 1) return { bounds: edges[start].bounds, count, edge: edges[start] };
+        var axis = edgeSplitAxis(edges, start, end);
+        var sorted = edges.slice(start, end).sort(function(a, b) {
+          return edgeCenter(a, axis) - edgeCenter(b, axis);
+        });
+        for (var i = 0; i < count; i++) edges[start + i] = sorted[i];
+        var mid = start + (count >> 1);
+        var left = buildEdgeIndex(edges, start, mid);
+        var right = buildEdgeIndex(edges, mid, end);
+        var min = [];
+        var max = [];
+        for (i = 0; i < 3; i++) {
+          min[i] = Math.min(left.bounds.min[i], right.bounds.min[i]);
+          max[i] = Math.max(left.bounds.max[i], right.bounds.max[i]);
+        }
+        return { bounds: { min, max }, count, left, right };
+      }
+      function boundsOverlap(a, b, tolerance) {
+        for (var axis = 0; axis < 3; axis++) {
+          if (a.max[axis] < b.min[axis] - tolerance || b.max[axis] < a.min[axis] - tolerance) return false;
+        }
+        return true;
+      }
       function edgeParameter(point, origin, direction, length) {
         return dot3(subtract3(point, origin), direction);
       }
@@ -30600,16 +30650,11 @@
         }
         return best;
       }
-      function makeEdgeMatch(a, b, surface, tolerance) {
-        if (a.patch === b.patch) return null;
-        var vectorA = subtract3(a.b, a.a);
-        var vectorB = subtract3(b.b, b.a);
-        var lengthA = Math.sqrt(dot3(vectorA, vectorA));
-        var lengthB = Math.sqrt(dot3(vectorB, vectorB));
-        if (lengthA <= tolerance || lengthB <= tolerance) return null;
-        var directionA = scale3(vectorA, 1 / lengthA);
-        var directionB = scale3(vectorB, 1 / lengthB);
-        if (Math.abs(dot3(directionA, directionB)) < 0.9999) return null;
+      function makeEdgeMatch(a, b, tolerance) {
+        var lengthA = a.length;
+        var lengthB = b.length;
+        var directionA = a.direction;
+        var directionB = b.direction;
         if (pointLineDistance(b.a, a.a, directionA, lengthA) > tolerance || pointLineDistance(b.b, a.a, directionA, lengthA) > tolerance) return null;
         var b0 = edgeParameter(b.a, a.a, directionA, lengthA);
         var b1 = edgeParameter(b.b, a.a, directionA, lengthA);
@@ -30626,7 +30671,6 @@
           a.a[1] + directionA[1] * high,
           a.a[2] + directionA[2] * high
         ];
-        var directionB = scale3(vectorB, 1 / lengthB);
         var bStart = edgeParameter(overlapStart, b.a, directionB, lengthB);
         var bEnd = edgeParameter(overlapEnd, b.a, directionB, lengthB);
         var centerDistance = distance3(a.patch.center, b.patch.center);
@@ -30649,10 +30693,8 @@
       }
       function appendSeamLinks(match, surface, links) {
         if (!patchEligible(match.edgeA.patch) || !patchEligible(match.edgeB.patch)) return;
-        var vector = subtract3(match.edgeA.b, match.edgeA.a);
-        var length = Math.sqrt(dot3(vector, vector));
-        if (!length) return;
-        var direction = scale3(vector, 1 / length);
+        var length = match.edgeA.length;
+        var direction = match.edgeA.direction;
         var samplesA = edgeSamples(
           match.edgeA,
           surface,
@@ -30692,6 +30734,7 @@
         appendNearest(samplesB, samplesA);
       }
       function buildSeamLinks(surface) {
+        var tolerance = modelTolerance(surface);
         var edges = [];
         surface.patches.forEach(function(patch) {
           patch.edges.forEach(function(edge) {
@@ -30699,104 +30742,94 @@
             edge.risk = 0.25;
             edge.id = edges.length;
             edge.bounds = edgeBounds(edge);
+            var vector = subtract3(edge.b, edge.a);
+            edge.length = Math.sqrt(dot3(vector, vector));
+            edge.direction = edge.length > tolerance ? scale3(vector, 1 / edge.length) : null;
             edges.push(edge);
           });
         });
-        var extents = [0, 1, 2].map(function(axis2) {
-          var min = Infinity;
-          var max = -Infinity;
-          edges.forEach(function(edge) {
-            var center = (edge.bounds.min[axis2] + edge.bounds.max[axis2]) * 0.5;
-            min = Math.min(min, center);
-            max = Math.max(max, center);
-          });
-          return max - min;
-        });
-        var axis = extents.indexOf(Math.max.apply(Math, extents));
-        var sorted = edges.slice().sort(function(a, b) {
+        var axis = edgeSplitAxis(edges, 0, edges.length);
+        function compareSweepOrder(a, b) {
           return a.bounds.min[axis] - b.bounds.min[axis] || a.id - b.id;
-        });
-        var tolerance = modelTolerance(surface);
+        }
         var matches = [];
         var candidatePairCount = 0;
         var pairCheckCount = 0;
-        var active = [];
-        for (var i = 0; i < sorted.length; i++) {
-          var current = sorted[i];
-          var stillActive = [];
-          for (var activeIndex = 0; activeIndex < active.length; activeIndex++) {
-            pairCheckCount++;
-            if (pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
-              throw new Error("\u6A21\u578B\u8FB9\u754C\u7A7A\u95F4\u7D22\u5F15\u68C0\u67E5\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_EDGE_PAIR_CHECKS.toLocaleString() + "\uFF1B\u8BF7\u7B80\u5316\u9AD8\u5EA6\u91CD\u53E0\u6216\u8D85\u957F\u8FB9\u754C\u7684\u51E0\u4F55\u3002");
-            }
-            var activeEdge = active[activeIndex];
-            if (activeEdge.bounds.max[axis] >= current.bounds.min[axis] - tolerance) stillActive.push(activeEdge);
+        function visitPair(a, b) {
+          if (a === b) {
+            if (a.edge) return;
+            visitPair(a.left, a.left);
+            visitPair(a.left, a.right);
+            visitPair(a.right, a.right);
+            return;
           }
-          active = stillActive;
-          for (var j = 0; j < active.length; j++) {
-            pairCheckCount++;
-            if (pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
-              throw new Error("\u6A21\u578B\u8FB9\u754C\u7A7A\u95F4\u7D22\u5F15\u68C0\u67E5\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_EDGE_PAIR_CHECKS.toLocaleString() + "\uFF1B\u8BF7\u7B80\u5316\u9AD8\u5EA6\u91CD\u53E0\u6216\u8D85\u957F\u8FB9\u754C\u7684\u51E0\u4F55\u3002");
+          if (++pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
+            throw new Error("\u6A21\u578B\u4E09\u7EF4\u8FB9\u754C\u7D22\u5F15\u68C0\u67E5\u8D85\u8FC7\u4E0A\u9650 " + MAX_EDGE_PAIR_CHECKS.toLocaleString() + "\uFF1B\u8BF7\u68C0\u67E5\u9AD8\u5EA6\u91CD\u53E0\u6216\u8D85\u957F\u8FB9\u754C\u3002");
+          }
+          if (!boundsOverlap(a.bounds, b.bounds, tolerance)) return;
+          if (a.edge && b.edge) {
+            var edgeA = a.edge;
+            var edgeB = b.edge;
+            if (edgeA.patch === edgeB.patch || !edgeA.direction || !edgeB.direction || Math.abs(dot3(edgeA.direction, edgeB.direction)) < 0.9999) return;
+            if (++candidatePairCount > MAX_EDGE_CANDIDATE_PAIRS) {
+              throw new Error("\u6A21\u578B\u8FB9\u754C\u5E73\u884C\u5019\u9009\u914D\u5BF9\u8D85\u8FC7\u4E0A\u9650 " + MAX_EDGE_CANDIDATE_PAIRS.toLocaleString() + "\uFF1B\u51E0\u4F55\u91CD\u53E0\u8FC7\u591A\uFF0C\u65E0\u6CD5\u5728\u4EA4\u4E92\u9884\u7B97\u5185\u53EF\u9760\u6784\u56FE\u3002");
             }
-            var candidate = active[j];
-            var overlaps = true;
-            for (var otherAxis = 0; otherAxis < 3; otherAxis++) {
-              if (otherAxis === axis) continue;
-              if (candidate.bounds.max[otherAxis] < current.bounds.min[otherAxis] - tolerance || current.bounds.max[otherAxis] < candidate.bounds.min[otherAxis] - tolerance) {
-                overlaps = false;
-                break;
-              }
-            }
-            if (!overlaps) continue;
-            candidatePairCount++;
-            if (candidatePairCount > MAX_EDGE_CANDIDATE_PAIRS) {
-              throw new Error("\u6A21\u578B\u8FB9\u754C\u5019\u9009\u914D\u5BF9\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_EDGE_CANDIDATE_PAIRS.toLocaleString() + "\uFF1B\u51E0\u4F55\u91CD\u53E0\u8FC7\u591A\uFF0C\u65E0\u6CD5\u5728\u4EA4\u4E92\u9884\u7B97\u5185\u53EF\u9760\u6784\u56FE\u3002");
-            }
-            var match = makeEdgeMatch(candidate, current, surface, tolerance);
+            var match = compareSweepOrder(edgeA, edgeB) < 0 ? makeEdgeMatch(edgeA, edgeB, tolerance) : makeEdgeMatch(edgeB, edgeA, tolerance);
             if (match) {
               matches.push(match);
               if (matches.length > MAX_EDGE_MATCHES) {
-                throw new Error("\u6709\u6548\u51E0\u4F55\u63A5\u7F1D\u8D85\u8FC7\u9996\u7248\u4E0A\u9650 " + MAX_EDGE_MATCHES.toLocaleString() + "\uFF1B\u8BF7\u68C0\u67E5\u6A21\u578B\u4E2D\u662F\u5426\u5B58\u5728\u5927\u91CF\u91CD\u53E0\u6216\u975E\u6D41\u5F62\u8FB9\u754C\u3002");
+                throw new Error("\u51E0\u4F55\u63A5\u7F1D\u5019\u9009\u8D85\u8FC7\u4E0A\u9650 " + MAX_EDGE_MATCHES.toLocaleString() + "\uFF1B\u8BF7\u68C0\u67E5\u6A21\u578B\u4E2D\u662F\u5426\u5B58\u5728\u5927\u91CF\u91CD\u53E0\u6216\u975E\u6D41\u5F62\u8FB9\u754C\u3002");
               }
             }
+          } else if (a.count >= b.count) {
+            visitPair(a.left, b);
+            visitPair(a.right, b);
+          } else {
+            visitPair(a, b.left);
+            visitPair(a, b.right);
           }
-          active.push(current);
         }
+        var indexed = edges.filter(function(edge) {
+          return edge.direction;
+        });
+        if (indexed.length) {
+          var root = buildEdgeIndex(indexed, 0, indexed.length);
+          visitPair(root, root);
+        }
+        matches.sort(function(a, b) {
+          return compareSweepOrder(a.edgeB, b.edgeB) || compareSweepOrder(a.edgeA, b.edgeA);
+        });
         var ambiguous = /* @__PURE__ */ Object.create(null);
         var incidence = /* @__PURE__ */ new Map();
-        matches.forEach(function(match2, index) {
-          [[match2.edgeA, match2.intervalA, match2.edgeB], [match2.edgeB, match2.intervalB, match2.edgeA]].forEach(function(entry) {
+        matches.forEach(function(match, index) {
+          [[match.edgeA, match.intervalA], [match.edgeB, match.intervalB]].forEach(function(entry) {
             if (!incidence.has(entry[0])) incidence.set(entry[0], []);
-            incidence.get(entry[0]).push({ index, interval: entry[1], other: entry[2] });
+            incidence.get(entry[0]).push({ index, interval: entry[1] });
           });
         });
         incidence.forEach(function(entries) {
           entries.sort(function(a, b) {
             return a.interval.low - b.interval.low || a.interval.high - b.interval.high;
           });
-          var active2 = [];
+          var farthest = null;
           entries.forEach(function(entry) {
-            active2 = active2.filter(function(candidate2) {
-              return candidate2.interval.high > entry.interval.low + tolerance;
-            });
-            active2.forEach(function(candidate2) {
-              if (candidate2.other === entry.other) return;
-              ambiguous[candidate2.index] = true;
+            if (farthest && farthest.interval.high > entry.interval.low + tolerance) {
+              ambiguous[farthest.index] = true;
               ambiguous[entry.index] = true;
-            });
-            active2.push(entry);
+            }
+            if (!farthest || entry.interval.high > farthest.interval.high) farthest = entry;
           });
         });
         var links = [];
         var linkKeys = /* @__PURE__ */ Object.create(null);
         var acceptedPairs = 0;
-        matches.forEach(function(match2, index) {
+        matches.forEach(function(match, index) {
           if (ambiguous[index]) return;
           acceptedPairs++;
-          match2.edgeA.risk = Math.max(match2.edgeA.risk === 0.25 ? 0 : match2.edgeA.risk, match2.risk);
-          match2.edgeB.risk = Math.max(match2.edgeB.risk === 0.25 ? 0 : match2.edgeB.risk, match2.risk);
+          match.edgeA.risk = Math.max(match.edgeA.risk === 0.25 ? 0 : match.edgeA.risk, match.risk);
+          match.edgeB.risk = Math.max(match.edgeB.risk === 0.25 ? 0 : match.edgeB.risk, match.risk);
           var matchLinks = [];
-          appendSeamLinks(match2, surface, matchLinks);
+          appendSeamLinks(match, surface, matchLinks);
           matchLinks.forEach(function(link) {
             var low = Math.min(link.a, link.b);
             var high = Math.max(link.a, link.b);
@@ -31007,7 +31040,6 @@
         computeArrivalTimes,
         computeArrivalTimesAsync,
         _internals: {
-          makeEdgeMatch,
           edgeSamples,
           MinHeap,
           distance3,

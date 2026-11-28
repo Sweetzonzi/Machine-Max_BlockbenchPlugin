@@ -56,7 +56,7 @@ describe('services/aging_surface_sampler', () => {
             uv: [0, 0, 16, 16],
             material_name: '',
             getTexture: () => texture,
-            UVToLocal: ([u, v]) => new Vector3(u * 16 - origin[0], v * 16 - origin[1], -origin[2]),
+            UVToLocal: ([u, v]) => new Vector3(u - origin[0], v - origin[1], -origin[2]),
         };
         const cube = {
             type: 'cube',
@@ -107,7 +107,7 @@ describe('services/aging_surface_sampler', () => {
             uv: [0, 0, 16, 16],
             material_name: '',
             getTexture: () => texture,
-            UVToLocal: ([u, v]) => new Vector3(u * 16, v * 16, 0),
+            UVToLocal: ([u, v]) => new Vector3(u, v, 0),
         };
         const cube = {
             type: 'cube',
@@ -144,7 +144,7 @@ describe('services/aging_surface_sampler', () => {
             uv: [-4, 0, 4, 16],
             material_name: '',
             getTexture: () => texture,
-            UVToLocal: ([u, v]) => new Vector3(u * 16, v * 16, 0),
+            UVToLocal: ([u, v]) => new Vector3((u + 4) * 2, v, 0),
         };
         const cube = {
             type: 'cube',
@@ -165,6 +165,33 @@ describe('services/aging_surface_sampler', () => {
         expect(surface.nodePatch[surface.outputWinnerNode[0]]).toBe(0);
     });
 
+    test('在偏移、镜像且旋转的图集 UV 上，面边界和像素使用同一组模型坐标', () => {
+        global.THREE = { Vector3, Matrix3: class { getNormalMatrix() { return {}; } } };
+        const texture = { uuid: 'rotated-uv', getUVWidth: () => 16, getUVHeight: () => 16 };
+        const face = {
+            enabled: true,
+            direction: 'north',
+            uv: [12, 4, 4, 8],
+            getTexture: () => texture,
+            UVToLocal: ([u, v]) => new Vector3(8 - v, 12 - u, 0),
+        };
+        const cube = {
+            type: 'cube', faces: { north: face },
+            mesh: { matrixWorld: { transform() {} }, updateWorldMatrix() {} },
+        };
+        global.Project = { textures: [texture], texture_width: 16, texture_height: 16 };
+        global.Cube = { all: [cube] };
+        global.Outliner = { elements: [cube] };
+
+        const surface = sampler.buildSurfaceMap([{ uuid: texture.uuid, width: 16, height: 16 }]);
+        const patch = surface.patches[0];
+        expect(patch.corners).toEqual([[4, 0, 0], [4, 8, 0], [0, 8, 0], [0, 0, 0]]);
+        expect(patch.origin).toEqual([3.5, 7.5, 0]);
+        expect(Array.from(surface.positions.subarray((4 * 16 + 5) * 3, (4 * 16 + 5) * 3 + 3))).toEqual([3.5, 6.5, 0]);
+        expect(Array.from(surface.positions.subarray((5 * 16 + 4) * 3, (5 * 16 + 4) * 3 + 3))).toEqual([2.5, 7.5, 0]);
+        expect(patch.edges[0].nodes[0]).toBe(7);
+    });
+
     test('共享 UV 可生成，后采样 Cube 覆盖该像素的模型空间数据并报告重叠', () => {
         global.THREE = {
             Vector3,
@@ -182,7 +209,7 @@ describe('services/aging_surface_sampler', () => {
                 uv: [0, 0, 16, 16],
                 material_name: '',
                 getTexture: () => texture,
-                UVToLocal: ([u, v]) => new Vector3(u * 16, v * 16, 0),
+                UVToLocal: ([u, v]) => new Vector3(u, v, 0),
             };
             return {
                 type: 'cube',
@@ -232,7 +259,7 @@ describe('services/aging_surface_sampler', () => {
                 uv: [0, 0, 16, 16],
                 material_name: materialName,
                 getTexture: () => texture,
-                UVToLocal: ([u, v]) => new Vector3(u * 16, v * 16, 0),
+                UVToLocal: ([u, v]) => new Vector3(u, v, 0),
             };
             return {
                 type: 'cube',
