@@ -3,7 +3,7 @@
 const { describe, expect, test } = require('bun:test');
 const graphService = require('../../src/services/aging_surface_graph.js');
 
-function makeFoldedSurface(gap) {
+function makeFoldedSurface(gap = 0, alongOffset = 0) {
     const width = 3;
     const height = 3;
     const nodeCount = width * height * 2;
@@ -11,7 +11,7 @@ function makeFoldedSurface(gap) {
     const nodePatch = new Uint32Array(nodeCount);
     const nodePixelIndex = new Uint32Array(nodeCount);
     const patches = [];
-    const sharedX = 1 + (gap || 0);
+    const sharedX = 1 + gap;
 
     for (let patchIndex = 0; patchIndex < 2; patchIndex++) {
         const nodeStart = patchIndex * width * height;
@@ -25,7 +25,7 @@ function makeFoldedSurface(gap) {
                 nodePixelIndex[nodeId] = nodeId;
                 const point = patchIndex === 0
                     ? [x * 0.5, y, 0]
-                    : [sharedX, y, x * 0.5];
+                    : [sharedX, y + alongOffset, x * 0.5];
                 positions[nodeId * 3] = point[0];
                 positions[nodeId * 3 + 1] = point[1];
                 positions[nodeId * 3 + 2] = point[2];
@@ -33,17 +33,18 @@ function makeFoldedSurface(gap) {
         }
         const corners = patchIndex === 0
             ? [[0, 0, 0], [1, 0, 0], [1, 2, 0], [0, 2, 0]]
-            : [[sharedX, 0, 0], [sharedX, 0, 1], [sharedX, 2, 1], [sharedX, 2, 0]];
+            : [[sharedX, alongOffset, 0], [sharedX, alongOffset, 1], [sharedX, 2 + alongOffset, 1], [sharedX, 2 + alongOffset, 0]];
         const sharedEdge = patchIndex === 0
             ? { a: [1, 0, 0], b: [1, 2, 0], nodes: [2, 5, 8] }
-            : { a: [sharedX, 0, 0], b: [sharedX, 2, 0], nodes: [9, 12, 15] };
+            : { a: [sharedX, alongOffset, 0], b: [sharedX, 2 + alongOffset, 0], nodes: [9, 12, 15] };
         patches.push({
+            cubeIndex: patchIndex,
             nodeStart,
             nodeCount: width * height,
             width,
             height,
             grid,
-            center: patchIndex === 0 ? [0.5, 1, 0] : [sharedX, 1, 0.5],
+            center: patchIndex === 0 ? [0.5, 1, 0] : [sharedX, 1 + alongOffset, 0.5],
             normal,
             pixelDensity: 1,
             corners,
@@ -57,7 +58,7 @@ function makeFoldedSurface(gap) {
         nodePatch,
         nodePixelIndex,
         patches,
-        bounds: { min: [0, 0, 0], max: [2, 2, 1] },
+        bounds: { min: [0, Math.min(0, alongOffset), 0], max: [sharedX, 2 + Math.max(0, alongOffset), 1] },
         medianPixelDensity: 1,
     };
 }
@@ -86,6 +87,7 @@ function makeTJunctionSurface() {
 }
 
 function makeSeparatedCubes(size) {
+    const faceKeys = [['west', 'east'], ['down', 'up'], ['north', 'south']];
     const patches = [];
     for (let cube = 0; cube < size ** 3; cube++) {
         const origin = [cube % size, Math.floor(cube / size) % size, Math.floor(cube / size ** 2)].map(x => x * 2);
@@ -105,9 +107,14 @@ function makeSeparatedCubes(size) {
                 const normal = [0, 0, 0];
                 normal[axis] = side ? 1 : -1;
                 patches.push({
+                    cubeIndex: cube, faceKey: faceKeys[axis][side],
                     nodeStart: id, width: 1, height: 1, grid: Int32Array.of(id),
                     center, normal, origin: center, stepU: [0, 0, 0], stepV: [0, 0, 0],
-                    edges: corners.map((a, i) => ({ a, b: corners[(i + 1) % 4], nodes: [id] })),
+                    edges: corners.map((a, i) => {
+                        const b = corners[(i + 1) % 4];
+                        const neighborAxis = a[u] === b[u] ? u : v;
+                        return { a, b, nodes: [id], neighborFace: faceKeys[neighborAxis][a[neighborAxis] - origin[neighborAxis]] };
+                    }),
                 });
             }
         }
@@ -134,21 +141,31 @@ describe('services/aging_surface_graph', () => {
         expect(arrival[13]).toBeLessThan(0.2);
     });
 
-    test('有真实间隙的平行边不会因接近而连通', () => {
-        const surface = makeFoldedSurface(0.01);
-        const graph = graphService.buildSurfaceGraph(surface);
-        const seeds = new Float32Array(surface.nodeCount).fill(-1);
-        seeds[4] = 0;
-        const arrival = graphService.computeArrivalTimes(surface, graph, seeds, 10);
+    test('跨 Cube 边线错位在 0.01 模型单位内可传播，超出则不连接', () => {
+        for (const [gap, connected] of [[0.009, true], [0.01, true], [0.011, false]]) {
+            const surface = makeFoldedSurface(gap);
+            const graph = graphService.buildSurfaceGraph(surface);
+            const seeds = new Float32Array(surface.nodeCount).fill(-1);
+            seeds[4] = 0;
+            const arrival = graphService.computeArrivalTimes(surface, graph, seeds, 10);
 
-        expect(graph.matchedEdgePairs).toBe(0);
-        expect(graph.seamLinkCount).toBe(0);
-        expect(arrival[13]).toBe(Infinity);
+            expect(graph.matchedEdgePairs).toBe(connected ? 1 : 0);
+            expect(graph.seamLinkCount).toBe(connected ? 3 : 0);
+            expect(Number.isFinite(arrival[13])).toBe(connected);
+        }
+    });
+
+    test('横向容差不吞掉短重叠，也不把端点相碰或沿边缝隙当作共边', () => {
+        for (const [alongOffset, linkCount] of [[1.995, 1], [2, 0], [2.005, 0]]) {
+            const graph = graphService.buildSurfaceGraph(makeFoldedSurface(0, alongOffset));
+            expect(graph.matchedEdgePairs).toBe(linkCount);
+            expect(graph.seamLinkCount).toBe(linkCount);
+        }
     });
 
     test('旋转后的共边可连接，只有 AABB 重叠的平行边不连接', () => {
         const rotate = ([x, y, z]) => [(x - y) / Math.SQRT2, (x + y) / Math.SQRT2, z];
-        for (const gap of [0, 0.01]) {
+        for (const [gap, linkCount] of [[0, 3], [0.01, 3], [0.011, 0]]) {
             const surface = makeFoldedSurface(gap);
             for (const patch of surface.patches) {
                 patch.center = rotate(patch.center);
@@ -163,7 +180,7 @@ describe('services/aging_surface_graph', () => {
             surface.bounds = { min: [-2, 0, 0], max: [2, 3, 1] };
             const graph = graphService.buildSurfaceGraph(surface);
             expect(graph.candidatePairCount).toBe(1);
-            expect(graph.seamLinkCount).toBe(gap ? 0 : 3);
+            expect(graph.seamLinkCount).toBe(linkCount);
         }
     });
 
@@ -204,48 +221,70 @@ describe('services/aging_surface_graph', () => {
         expect(graph.edgeRisk[5]).toBeLessThan(0.2);
     });
 
-    test('淘汰重叠争用区间，不影响长边上相邻的独立接缝', () => {
-        const surface = makeTJunctionSurface();
+    test('重叠共边允许同 Cube 和跨 Cube 同时扩散，不被第三面挡住', () => {
+        const surface = makeFoldedSurface();
+        const [north, east] = surface.patches;
+        Object.assign(north, { cubeIndex: 0, faceKey: 'north' });
+        Object.assign(east, { cubeIndex: 0, faceKey: 'east' });
+        north.edges[0].neighborFace = 'east';
+        east.edges[0].neighborFace = 'north';
+
+        // Another cube has a face exactly overlaid on the east face, including its center.
         surface.patches.push({
-            center: [-2, 0.5, 0], normal: [0, 0, 1], eligible: false,
-            edges: [{ a: [0, 0, 0], b: [0, 1, 0], nodes: [] }],
+            ...east, cubeIndex: 1, nodeStart: 18, grid: east.grid.map(id => id + 9),
+            edges: [{ ...east.edges[0], nodes: east.edges[0].nodes.map(id => id + 9) }],
         });
+        surface.nodePositions = Float32Array.from([...surface.nodePositions, ...surface.nodePositions.subarray(27)]);
+        surface.nodePatch = Uint32Array.from([...surface.nodePatch, ...new Uint32Array(9).fill(2)]);
+        surface.nodeCount = 27;
+
         const graph = graphService.buildSurfaceGraph(surface);
-        expect(graph.ambiguousEdgePairs).toBe(3);
-        expect(graph.matchedEdgePairs).toBe(1);
-        expect(Array.from(graph.adjacency.neighbors)).toEqual([5, 6, 1, 2]);
+        const seeds = new Float32Array(surface.nodeCount).fill(-1);
+        seeds[5] = 0;
+        const arrival = graphService.computeArrivalTimes(surface, graph, seeds, 10);
+        expect(graph.candidatePairCount).toBe(2);
+        expect(graph.matchedEdgePairs).toBe(3);
+        expect(graph.seamLinkCount).toBe(9);
+        expect(arrival[13]).toBeCloseTo(0.05);
+        expect(arrival[22]).toBeCloseTo(0.05);
+
+        surface.patches[2].eligible = false;
+        const excluded = graphService.buildSurfaceGraph(surface);
+        expect(excluded.seamLinkCount).toBe(3);
+        expect(graphService.computeArrivalTimes(surface, excluded, seeds, 10)[13]).toBeCloseTo(0.05);
+        expect(graphService.computeArrivalTimes(surface, excluded, seeds, 10)[22]).toBe(Infinity);
     });
 
-    test('4913 个分离 Cube 保留各自 12 条接缝，三维索引跳过绝大多数边配对', () => {
+    test('同一个 Cube 直接连 12 条棱，对面不直连，不做空间配对', () => {
+        const surface = makeSeparatedCubes(1);
+        const graph = graphService.buildSurfaceGraph(surface);
+        expect(graph.matchedEdgePairs).toBe(12);
+        expect(graph.seamLinkCount).toBe(12);
+        expect(graph.candidatePairCount).toBe(0);
+        expect(graph.pairCheckCount).toBe(0);
+        expect(Array.from(graph.adjacency.neighbors.slice(0, graph.adjacency.offsets[1])).sort()).toEqual([2, 3, 4, 5]);
+    });
+
+    test('4913 个分离 Cube 保留各自 12 条接缝，不产生跨 Cube 候选', () => {
         const surface = makeSeparatedCubes(17);
         const graph = graphService.buildSurfaceGraph(surface);
         expect(graph.matchedEdgePairs).toBe(4913 * 12);
         expect(graph.seamLinkCount).toBe(graph.matchedEdgePairs);
-        expect(graph.candidatePairCount).toBe(graph.matchedEdgePairs);
-        expect(graph.ambiguousEdgePairs).toBe(0);
+        expect(graph.candidatePairCount).toBe(0);
         expect(graph.pairCheckCount).toBeLessThan(4913 * 800);
     });
 
-    test('大量重叠边界在配对预算处明确失败而不继续占用内存', () => {
-        const patches = Array.from({ length: 708 }, (_, index) => ({
-            nodeStart: index,
-            nodeCount: 1,
-            width: 1,
-            height: 1,
-            grid: Int32Array.from([index]),
-            center: [0, 0.5, 0],
-            normal: [0, 0, 1],
-            edges: [{ a: [0, 0, 0], b: [0, 1, 0], nodes: [] }],
-        }));
-        const surface = {
-            nodeCount: patches.length,
-            nodePositions: new Float32Array(patches.length * 3),
-            nodePatch: Uint32Array.from(patches.map((_, index) => index)),
-            patches,
-            bounds: { min: [0, 0, 0], max: [0, 1, 0] },
-            medianPixelDensity: 1,
-        };
-
-        expect(() => graphService.buildSurfaceGraph(surface)).toThrow('平行候选配对超过上限');
+    test('空间重叠的平行线和真实共边分别受候选、接缝预算约束', () => {
+        for (const collinear of [false, true]) {
+            const patches = Array.from({ length: collinear ? 549 : 708 }, (_, index) => {
+                const offset = collinear ? 0 : index * 0.0001;
+                return {
+                    center: [0.5, 0.5 + offset, 0], normal: [0, 0, 1],
+                    edges: [{ a: [0, offset, 0], b: [1, 1 + offset, 0], nodes: [] }],
+                };
+            });
+            const surface = { nodeCount: 0, patches, bounds: { min: [0, 0, 0], max: [1, 1.1, 0] } };
+            expect(() => graphService.buildSurfaceGraph(surface)).toThrow(collinear ? '几何接缝超过上限' : '平行候选配对超过上限');
+        }
     });
 });

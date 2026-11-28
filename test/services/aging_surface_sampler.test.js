@@ -2,6 +2,7 @@
 
 const { afterEach, describe, expect, test } = require('bun:test');
 const sampler = require('../../src/services/aging_surface_sampler.js');
+const { buildSurfaceGraph } = require('../../src/services/aging_surface_graph.js');
 
 class Vector3 {
     constructor(x, y, z) {
@@ -190,6 +191,43 @@ describe('services/aging_surface_sampler', () => {
         expect(Array.from(surface.positions.subarray((4 * 16 + 5) * 3, (4 * 16 + 5) * 3 + 3))).toEqual([3.5, 6.5, 0]);
         expect(Array.from(surface.positions.subarray((5 * 16 + 4) * 3, (5 * 16 + 4) * 3 + 3))).toEqual([2.5, 7.5, 0]);
         expect(patch.edges[0].nodes[0]).toBe(7);
+    });
+
+    test('Cube 六面在各档 UV 旋转和镜像下仍映射到正确的物理棱', () => {
+        global.THREE = { Vector3, Matrix3: class { getNormalMatrix() { return {}; } } };
+        const texture = { uuid: 'rotated-box', width: 4, height: 4 };
+        // CubeFace.UVToLocal's unrotated mappings, on a unit Cube for this fixture.
+        const positions = {
+            north: (u, v) => [1 - u, 1 - v, 0], south: (u, v) => [u, 1 - v, 1],
+            east: (u, v) => [1, 1 - v, 1 - u], west: (u, v) => [0, 1 - v, u],
+            up: (u, v) => [u, 1, v], down: (u, v) => [u, 0, 1 - v],
+        };
+        const faces = Object.fromEntries(Object.entries(positions).map(([direction, point]) => [direction, {
+            direction, rotation: 0, uv: [0, 0, 4, 4], getTexture: () => texture,
+            UVToLocal([x, y]) {
+                let u = (x - this.uv[0]) / (this.uv[2] - this.uv[0]);
+                let v = (y - this.uv[1]) / (this.uv[3] - this.uv[1]);
+                for (let i = 0; i < this.rotation; i += 90) [u, v] = [1 - v, u];
+                return new Vector3(...point(u, v));
+            },
+        }]));
+        const cube = { type: 'cube', faces, mesh: { matrixWorld: { transform() {} } } };
+        global.Project = { textures: [texture], texture_width: 4, texture_height: 4 };
+        global.Cube = { all: [cube] };
+        global.Outliner = { elements: [cube] };
+
+        for (const rotation of [0, 90, 180, 270]) {
+            Object.values(faces).forEach((face, i) => {
+                face.rotation = (rotation + i * 90) % 360;
+                face.uv = [i % 2 ? 4 : 0, i % 3 ? 0 : 4, i % 2 ? 0 : 4, i % 3 ? 4 : 0];
+            });
+            const surface = sampler.buildSurfaceMap([texture]);
+            const graph = buildSurfaceGraph(surface);
+            expect(graph.pairCheckCount).toBe(0);
+            expect(graph.matchedEdgePairs).toBe(12);
+            expect(graph.seamLinkCount).toBe(12 * 4);
+            expect(Array.from(graph.adjacency.costs)).toEqual(new Array(12 * 4 * 2).fill(0.25));
+        }
     });
 
     test('共享 UV 可生成，后采样 Cube 覆盖该像素的模型空间数据并报告重叠', () => {

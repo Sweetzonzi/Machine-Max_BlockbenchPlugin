@@ -194,6 +194,7 @@ function commitGeneratedTextures(results, options) {
         throw new Error('部分阶段贴图已被手绘修改，须显式确认后才能覆盖');
     }
 
+    var layered = typeof Format !== 'undefined' && Format && (Format.single_texture || Format.single_texture_default);
     var planByKey = {};
     analysis.plans.forEach(function (plan) { planByKey[plan.source.uuid + ':' + plan.stage] = plan; });
     var originalManifest = getManifest();
@@ -216,7 +217,13 @@ function commitGeneratedTextures(results, options) {
                 if (!plan) throw new Error('缺少阶段贴图计划: ' + stage.stage);
                 var texture = plan.existing;
                 if (!texture) {
-                    texture = new Texture({ name: plan.name, folder: result.sourceFolder || '' });
+                    texture = new Texture({
+                        name: plan.name,
+                        folder: result.sourceFolder || '',
+                        render_mode: layered ? 'layered' : 'default',
+                        // Keep the generated stages out of the viewport's stack until toggled on.
+                        visible: !layered,
+                    });
                     created.push(texture);
                 } else {
                     updated.push(texture);

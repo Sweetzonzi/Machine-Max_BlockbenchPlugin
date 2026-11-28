@@ -43,6 +43,7 @@ afterEach(() => {
     delete global.Blockbench;
     delete global.Undo;
     delete global.Texture;
+    delete global.Format;
 });
 
 describe('services/aging_texture_project', () => {
@@ -78,6 +79,34 @@ describe('services/aging_texture_project', () => {
         expect(projectService.analyzeTargets([source]).conflicts.join('\n')).toContain('未确认其为生成结果: body_wear_02');
     });
 
+    test.each([
+        ['单贴图格式', { single_texture: true }, 'layered', false],
+        ['默认单贴图格式', { single_texture_default: true }, 'layered', false],
+        ['多贴图格式', {}, 'default', true],
+    ])('%s中新建阶段图采用正确的渲染默认值，重生成不覆盖已有设置', (_name, format, mode, visible) => {
+        global.Format = format;
+        const source = { uuid: 'source-1', name: 'body.png', render_mode: 'default', visible: true };
+        global.Project = { textures: [source] };
+        global.Texture = makeTextureClass();
+        const results = makeResults();
+
+        const created = projectService.commitGeneratedTextures(results);
+        expect(created.created).toBe(16);
+        expect(created.textures.map(texture => [texture.render_mode, texture.visible]))
+            .toEqual(Array.from({ length: 16 }, () => [mode, visible]));
+        expect(source.render_mode).toBe('default');
+        expect(source.visible).toBe(true);
+
+        const edited = created.textures[0];
+        edited.render_mode = 'emissive';
+        edited.visible = !visible;
+        const regenerated = projectService.commitGeneratedTextures(results);
+        expect(regenerated.updated).toBe(16);
+        expect(regenerated.textures[0]).toBe(edited);
+        expect(edited.render_mode).toBe('emissive');
+        expect(edited.visible).toBe(!visible);
+    });
+
     test('生成清单随纹理撤销与重做恢复', () => {
         installEventBus();
         global.ModelProject = { properties: {} };
@@ -92,19 +121,7 @@ describe('services/aging_texture_project', () => {
         };
         projectService.registerProjectProperty();
 
-        global.Texture = class {
-            constructor(options) {
-                this.uuid = 'created-' + (Project.textures.length + 1);
-                this.name = options.name;
-                this.folder = options.folder;
-                this.canvas = makeCanvas();
-                this.ctx = this.canvas.getContext('2d');
-            }
-            updateChangesAfterEdit() {}
-            add() { Project.textures.push(this); return this; }
-            remove() { Project.textures = Project.textures.filter((item) => item !== this); }
-            select() {}
-        };
+        global.Texture = makeTextureClass();
 
         const undoSaves = [];
         global.Undo = {
@@ -123,18 +140,7 @@ describe('services/aging_texture_project', () => {
             cancelEdit() {},
         };
 
-        const stages = Array.from({ length: 16 }, (_, index) => ({
-            stage: index + 1,
-            data: new Uint8ClampedArray([index, 50, 100, 255]),
-        }));
-        projectService.commitGeneratedTextures([{
-            sourceUuid: 'source-1',
-            sourceName: 'body.png',
-            sourceFolder: 'vehicles',
-            width: 1,
-            height: 1,
-            stages,
-        }], { settings: { seed: 'undo-test' } });
+        projectService.commitGeneratedTextures(makeResults(), { settings: { seed: 'undo-test' } });
 
         expect(Project.textures).toHaveLength(16);
         expect(Object.keys(Project[projectService.PROPERTY_NAME].sources)).toEqual(['source-1']);
@@ -147,3 +153,32 @@ describe('services/aging_texture_project', () => {
         expect(Project[projectService.PROPERTY_NAME].sources['source-1']).toBeDefined();
     });
 });
+
+function makeTextureClass() {
+    return class {
+        constructor(options) {
+            Object.assign(this, options);
+            this.uuid = 'created-' + (Project.textures.length + 1);
+            this.canvas = makeCanvas();
+            this.ctx = this.canvas.getContext('2d');
+        }
+        updateChangesAfterEdit() {}
+        add() { Project.textures.push(this); return this; }
+        remove() { Project.textures = Project.textures.filter((item) => item !== this); }
+        select() {}
+    };
+}
+
+function makeResults() {
+    return [{
+        sourceUuid: 'source-1',
+        sourceName: 'body.png',
+        sourceFolder: 'vehicles',
+        width: 1,
+        height: 1,
+        stages: Array.from({ length: 16 }, (_, index) => ({
+            stage: index + 1,
+            data: new Uint8ClampedArray([index, 50, 100, 255]),
+        })),
+    }];
+}

@@ -8,7 +8,26 @@ var DIRECTIONS = {
     up: [0, 1, 0],
     down: [0, -1, 0],
 };
+// Adjacent faces on the u0, u1, v0, v1 edges of CubeFace.UVToLocal before UV rotation.
+var CUBE_FACE_NEIGHBORS = {
+    north: ['east', 'west', 'up', 'down'],
+    south: ['west', 'east', 'up', 'down'],
+    east: ['south', 'north', 'up', 'down'],
+    west: ['north', 'south', 'up', 'down'],
+    up: ['west', 'east', 'north', 'south'],
+    down: ['west', 'east', 'south', 'north'],
+};
 var MAX_SURFACE_NODE_COUNT = 1048576;
+
+function cubeFaceNeighbors(key, rotation) {
+    var neighbors = CUBE_FACE_NEIGHBORS[key];
+    if (!neighbors) return [];
+    // UVToLocal maps (u, v) to (1 - v, u) per quarter turn. Mirroring changes
+    // which pixels lie on u0/u1/v0/v1, not the physical edge associated with it.
+    var turns = Math.ceil(Math.max(0, Number(rotation) || 0) / 90) % 4;
+    for (var i = 0; i < turns; i++) neighbors = [neighbors[2], neighbors[3], neighbors[1], neighbors[0]];
+    return neighbors;
+}
 
 function textureOf(face) {
     try {
@@ -150,7 +169,7 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
     var faceRecords = [];
     var eligibleFaceCount = 0;
     var mappedSourceIds = {};
-    cubeList.forEach(function (cube) {
+    cubeList.forEach(function (cube, cubeIndex) {
         Object.keys(cube.faces || {}).forEach(function (key) {
             var face = cube.faces[key];
             if (!face || face.enabled === false) return;
@@ -170,6 +189,7 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
             }
             faceRecords.push({
                 cube: cube,
+                cubeIndex: cubeIndex,
                 face: face,
                 texture: faceTexture,
                 key: key,
@@ -330,6 +350,8 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
             nodeStart = nextNode;
         }
         var patch = {
+            cubeIndex: record.cubeIndex,
+            faceKey: record.key,
             nodeStart: nodeStart,
             nodeCount: record.eligible ? plan.width * plan.height : 0,
             width: plan.width,
@@ -409,6 +431,7 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
 
         {
             var corners = patch.corners;
+            var neighbors = cubeFaceNeighbors(record.key, record.face.rotation);
             var u0X = plan.du > 0 ? 0 : Math.max(0, patch.width - 1);
             var u1X = plan.du > 0 ? Math.max(0, patch.width - 1) : 0;
             var v0Y = plan.dv > 0 ? 0 : Math.max(0, patch.height - 1);
@@ -426,10 +449,10 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
                 return values;
             }
             patch.edges = [
-                { a: corners[0], b: corners[3], nodes: nodesAtX(u0X) },
-                { a: corners[1], b: corners[2], nodes: nodesAtX(u1X) },
-                { a: corners[0], b: corners[1], nodes: nodesAtY(v0Y) },
-                { a: corners[3], b: corners[2], nodes: nodesAtY(v1Y) },
+                { a: corners[0], b: corners[3], nodes: nodesAtX(u0X), neighborFace: neighbors[0] },
+                { a: corners[1], b: corners[2], nodes: nodesAtX(u1X), neighborFace: neighbors[1] },
+                { a: corners[0], b: corners[1], nodes: nodesAtY(v0Y), neighborFace: neighbors[2] },
+                { a: corners[3], b: corners[2], nodes: nodesAtY(v1Y), neighborFace: neighbors[3] },
             ];
         }
     });

@@ -30011,7 +30011,22 @@
         up: [0, 1, 0],
         down: [0, -1, 0]
       };
+      var CUBE_FACE_NEIGHBORS = {
+        north: ["east", "west", "up", "down"],
+        south: ["west", "east", "up", "down"],
+        east: ["south", "north", "up", "down"],
+        west: ["north", "south", "up", "down"],
+        up: ["west", "east", "north", "south"],
+        down: ["west", "east", "south", "north"]
+      };
       var MAX_SURFACE_NODE_COUNT = 1048576;
+      function cubeFaceNeighbors(key, rotation) {
+        var neighbors = CUBE_FACE_NEIGHBORS[key];
+        if (!neighbors) return [];
+        var turns = Math.ceil(Math.max(0, Number(rotation) || 0) / 90) % 4;
+        for (var i = 0; i < turns; i++) neighbors = [neighbors[2], neighbors[3], neighbors[1], neighbors[0]];
+        return neighbors;
+      }
       function textureOf(face) {
         try {
           return face && typeof face.getTexture === "function" ? face.getTexture() : null;
@@ -30146,7 +30161,7 @@
         var faceRecords = [];
         var eligibleFaceCount = 0;
         var mappedSourceIds = {};
-        cubeList.forEach(function(cube) {
+        cubeList.forEach(function(cube, cubeIndex) {
           Object.keys(cube.faces || {}).forEach(function(key) {
             var face = cube.faces[key];
             if (!face || face.enabled === false) return;
@@ -30166,6 +30181,7 @@
             }
             faceRecords.push({
               cube,
+              cubeIndex,
               face,
               texture: faceTexture,
               key,
@@ -30319,6 +30335,8 @@
             nodeStart = nextNode;
           }
           var patch = {
+            cubeIndex: record.cubeIndex,
+            faceKey: record.key,
             nodeStart,
             nodeCount: record.eligible ? plan.width * plan.height : 0,
             width: plan.width,
@@ -30404,15 +30422,16 @@
               return values;
             };
             var corners = patch.corners;
+            var neighbors = cubeFaceNeighbors(record.key, record.face.rotation);
             var u0X = plan.du > 0 ? 0 : Math.max(0, patch.width - 1);
             var u1X = plan.du > 0 ? Math.max(0, patch.width - 1) : 0;
             var v0Y = plan.dv > 0 ? 0 : Math.max(0, patch.height - 1);
             var v1Y = plan.dv > 0 ? Math.max(0, patch.height - 1) : 0;
             patch.edges = [
-              { a: corners[0], b: corners[3], nodes: nodesAtX(u0X) },
-              { a: corners[1], b: corners[2], nodes: nodesAtX(u1X) },
-              { a: corners[0], b: corners[1], nodes: nodesAtY(v0Y) },
-              { a: corners[3], b: corners[2], nodes: nodesAtY(v1Y) }
+              { a: corners[0], b: corners[3], nodes: nodesAtX(u0X), neighborFace: neighbors[0] },
+              { a: corners[1], b: corners[2], nodes: nodesAtX(u1X), neighborFace: neighbors[1] },
+              { a: corners[0], b: corners[1], nodes: nodesAtY(v0Y), neighborFace: neighbors[2] },
+              { a: corners[3], b: corners[2], nodes: nodesAtY(v1Y), neighborFace: neighbors[3] }
             ];
           }
         });
@@ -30481,6 +30500,7 @@
       var MAX_EDGE_CANDIDATE_PAIRS = 25e4;
       var MAX_EDGE_MATCHES = 15e4;
       var MAX_SEAM_LINKS = 1e6;
+      var CROSS_CUBE_EDGE_ALIGNMENT_TOLERANCE = 0.01 + 1e-9;
       function distance3(a, b) {
         var x = a[0] - b[0];
         var y = a[1] - b[1];
@@ -30581,7 +30601,10 @@
       }
       function buildEdgeIndex(edges, start, end) {
         var count = end - start;
-        if (count === 1) return { bounds: edges[start].bounds, count, edge: edges[start] };
+        if (count === 1) {
+          var edge = edges[start];
+          return { bounds: edge.bounds, count, edge, cubeIndex: edge.patch.cubeIndex };
+        }
         var axis = edgeSplitAxis(edges, start, end);
         var sorted = edges.slice(start, end).sort(function(a, b) {
           return edgeCenter(a, axis) - edgeCenter(b, axis);
@@ -30596,7 +30619,13 @@
           min[i] = Math.min(left.bounds.min[i], right.bounds.min[i]);
           max[i] = Math.max(left.bounds.max[i], right.bounds.max[i]);
         }
-        return { bounds: { min, max }, count, left, right };
+        return {
+          bounds: { min, max },
+          count,
+          left,
+          right,
+          cubeIndex: left.cubeIndex === right.cubeIndex ? left.cubeIndex : void 0
+        };
       }
       function boundsOverlap(a, b, tolerance) {
         for (var axis = 0; axis < 3; axis++) {
@@ -30652,33 +30681,18 @@
       }
       function makeEdgeMatch(a, b, tolerance) {
         var lengthA = a.length;
-        var lengthB = b.length;
         var directionA = a.direction;
-        var directionB = b.direction;
-        if (pointLineDistance(b.a, a.a, directionA, lengthA) > tolerance || pointLineDistance(b.b, a.a, directionA, lengthA) > tolerance) return null;
+        if (pointLineDistance(b.a, a.a, directionA, lengthA) > CROSS_CUBE_EDGE_ALIGNMENT_TOLERANCE || pointLineDistance(b.b, a.a, directionA, lengthA) > CROSS_CUBE_EDGE_ALIGNMENT_TOLERANCE) return null;
         var b0 = edgeParameter(b.a, a.a, directionA, lengthA);
         var b1 = edgeParameter(b.b, a.a, directionA, lengthA);
         var low = Math.max(0, Math.min(b0, b1));
         var high = Math.min(lengthA, Math.max(b0, b1));
         if (high - low <= tolerance) return null;
-        var overlapStart = [
-          a.a[0] + directionA[0] * low,
-          a.a[1] + directionA[1] * low,
-          a.a[2] + directionA[2] * low
-        ];
-        var overlapEnd = [
-          a.a[0] + directionA[0] * high,
-          a.a[1] + directionA[1] * high,
-          a.a[2] + directionA[2] * high
-        ];
-        var bStart = edgeParameter(overlapStart, b.a, directionB, lengthB);
-        var bEnd = edgeParameter(overlapEnd, b.a, directionB, lengthB);
-        var centerDistance = distance3(a.patch.center, b.patch.center);
-        if (centerDistance <= tolerance) return null;
-        var tangent = directionA;
-        var angle = faceCreaseAngle(a, b, tangent);
+        return seamMatch(a, b, low, high, tolerance);
+      }
+      function seamMatch(a, b, low, high, tolerance) {
         var normalDot = dot3(a.patch.normal, b.patch.normal);
-        var risk = Math.abs(normalDot) > 0.995 ? 0.2 : angle > 0 ? 0.82 : 0.12;
+        var risk = Math.abs(normalDot) > 0.995 ? 0.2 : faceCreaseAngle(a, b, a.direction) > 0 ? 0.82 : 0.12;
         if (patchEligible(a.patch) !== patchEligible(b.patch)) {
           risk = 0.12;
         }
@@ -30686,7 +30700,6 @@
           edgeA: a,
           edgeB: b,
           intervalA: { low, high },
-          intervalB: { low: Math.min(bStart, bEnd), high: Math.max(bStart, bEnd) },
           risk,
           tolerance
         };
@@ -30736,7 +30749,13 @@
       function buildSeamLinks(surface) {
         var tolerance = modelTolerance(surface);
         var edges = [];
+        var cubeFaces = /* @__PURE__ */ new Map();
         surface.patches.forEach(function(patch) {
+          if (patch.cubeIndex !== void 0) {
+            var faces = cubeFaces.get(patch.cubeIndex);
+            if (!faces) cubeFaces.set(patch.cubeIndex, faces = /* @__PURE__ */ Object.create(null));
+            faces[patch.faceKey] = patch;
+          }
           patch.edges.forEach(function(edge) {
             edge.patch = patch;
             edge.risk = 0.25;
@@ -30744,7 +30763,7 @@
             edge.bounds = edgeBounds(edge);
             var vector = subtract3(edge.b, edge.a);
             edge.length = Math.sqrt(dot3(vector, vector));
-            edge.direction = edge.length > tolerance ? scale3(vector, 1 / edge.length) : null;
+            edge.direction = edge.length > 0 ? scale3(vector, 1 / edge.length) : null;
             edges.push(edge);
           });
         });
@@ -30755,7 +30774,26 @@
         var matches = [];
         var candidatePairCount = 0;
         var pairCheckCount = 0;
+        function addMatch(match) {
+          if (!match) return;
+          if (matches.length >= MAX_EDGE_MATCHES) {
+            throw new Error("\u51E0\u4F55\u63A5\u7F1D\u8D85\u8FC7\u4E0A\u9650 " + MAX_EDGE_MATCHES.toLocaleString() + "\uFF1B\u8BF7\u68C0\u67E5\u6A21\u578B\u4E2D\u662F\u5426\u5B58\u5728\u5927\u91CF\u91CD\u53E0\u6216\u975E\u6D41\u5F62\u8FB9\u754C\u3002");
+          }
+          matches.push(match);
+        }
+        edges.forEach(function(edge) {
+          if (!edge.direction || !edge.neighborFace) return;
+          var faces = cubeFaces.get(edge.patch.cubeIndex);
+          var neighbor = faces && faces[edge.neighborFace];
+          if (!neighbor) return;
+          var other = neighbor.edges.find(function(candidate) {
+            return candidate.neighborFace === edge.patch.faceKey;
+          });
+          if (!other || !other.direction || compareSweepOrder(edge, other) >= 0) return;
+          addMatch(seamMatch(edge, other, 0, edge.length, tolerance));
+        });
         function visitPair(a, b) {
+          if (a.cubeIndex !== void 0 && a.cubeIndex === b.cubeIndex) return;
           if (a === b) {
             if (a.edge) return;
             visitPair(a.left, a.left);
@@ -30766,21 +30804,15 @@
           if (++pairCheckCount > MAX_EDGE_PAIR_CHECKS) {
             throw new Error("\u6A21\u578B\u4E09\u7EF4\u8FB9\u754C\u7D22\u5F15\u68C0\u67E5\u8D85\u8FC7\u4E0A\u9650 " + MAX_EDGE_PAIR_CHECKS.toLocaleString() + "\uFF1B\u8BF7\u68C0\u67E5\u9AD8\u5EA6\u91CD\u53E0\u6216\u8D85\u957F\u8FB9\u754C\u3002");
           }
-          if (!boundsOverlap(a.bounds, b.bounds, tolerance)) return;
+          if (!boundsOverlap(a.bounds, b.bounds, CROSS_CUBE_EDGE_ALIGNMENT_TOLERANCE)) return;
           if (a.edge && b.edge) {
             var edgeA = a.edge;
             var edgeB = b.edge;
-            if (edgeA.patch === edgeB.patch || !edgeA.direction || !edgeB.direction || Math.abs(dot3(edgeA.direction, edgeB.direction)) < 0.9999) return;
+            if (edgeA.patch === edgeB.patch || Math.abs(dot3(edgeA.direction, edgeB.direction)) < 0.9999) return;
             if (++candidatePairCount > MAX_EDGE_CANDIDATE_PAIRS) {
               throw new Error("\u6A21\u578B\u8FB9\u754C\u5E73\u884C\u5019\u9009\u914D\u5BF9\u8D85\u8FC7\u4E0A\u9650 " + MAX_EDGE_CANDIDATE_PAIRS.toLocaleString() + "\uFF1B\u51E0\u4F55\u91CD\u53E0\u8FC7\u591A\uFF0C\u65E0\u6CD5\u5728\u4EA4\u4E92\u9884\u7B97\u5185\u53EF\u9760\u6784\u56FE\u3002");
             }
-            var match = compareSweepOrder(edgeA, edgeB) < 0 ? makeEdgeMatch(edgeA, edgeB, tolerance) : makeEdgeMatch(edgeB, edgeA, tolerance);
-            if (match) {
-              matches.push(match);
-              if (matches.length > MAX_EDGE_MATCHES) {
-                throw new Error("\u51E0\u4F55\u63A5\u7F1D\u5019\u9009\u8D85\u8FC7\u4E0A\u9650 " + MAX_EDGE_MATCHES.toLocaleString() + "\uFF1B\u8BF7\u68C0\u67E5\u6A21\u578B\u4E2D\u662F\u5426\u5B58\u5728\u5927\u91CF\u91CD\u53E0\u6216\u975E\u6D41\u5F62\u8FB9\u754C\u3002");
-              }
-            }
+            addMatch(compareSweepOrder(edgeA, edgeB) < 0 ? makeEdgeMatch(edgeA, edgeB, tolerance) : makeEdgeMatch(edgeB, edgeA, tolerance));
           } else if (a.count >= b.count) {
             visitPair(a.left, b);
             visitPair(a.right, b);
@@ -30790,7 +30822,7 @@
           }
         }
         var indexed = edges.filter(function(edge) {
-          return edge.direction;
+          return edge.length > tolerance;
         });
         if (indexed.length) {
           var root = buildEdgeIndex(indexed, 0, indexed.length);
@@ -30799,33 +30831,9 @@
         matches.sort(function(a, b) {
           return compareSweepOrder(a.edgeB, b.edgeB) || compareSweepOrder(a.edgeA, b.edgeA);
         });
-        var ambiguous = /* @__PURE__ */ Object.create(null);
-        var incidence = /* @__PURE__ */ new Map();
-        matches.forEach(function(match, index) {
-          [[match.edgeA, match.intervalA], [match.edgeB, match.intervalB]].forEach(function(entry) {
-            if (!incidence.has(entry[0])) incidence.set(entry[0], []);
-            incidence.get(entry[0]).push({ index, interval: entry[1] });
-          });
-        });
-        incidence.forEach(function(entries) {
-          entries.sort(function(a, b) {
-            return a.interval.low - b.interval.low || a.interval.high - b.interval.high;
-          });
-          var farthest = null;
-          entries.forEach(function(entry) {
-            if (farthest && farthest.interval.high > entry.interval.low + tolerance) {
-              ambiguous[farthest.index] = true;
-              ambiguous[entry.index] = true;
-            }
-            if (!farthest || entry.interval.high > farthest.interval.high) farthest = entry;
-          });
-        });
         var links = [];
         var linkKeys = /* @__PURE__ */ Object.create(null);
-        var acceptedPairs = 0;
-        matches.forEach(function(match, index) {
-          if (ambiguous[index]) return;
-          acceptedPairs++;
+        matches.forEach(function(match) {
           match.edgeA.risk = Math.max(match.edgeA.risk === 0.25 ? 0 : match.edgeA.risk, match.risk);
           match.edgeB.risk = Math.max(match.edgeB.risk === 0.25 ? 0 : match.edgeB.risk, match.risk);
           var matchLinks = [];
@@ -30873,8 +30881,7 @@
           edges,
           links,
           edgeRisk: risk,
-          matchedEdgePairs: acceptedPairs,
-          ambiguousEdgePairs: Object.keys(ambiguous).length,
+          matchedEdgePairs: matches.length,
           candidatePairCount,
           pairCheckCount,
           occlusionChecked: false
@@ -31028,7 +31035,6 @@
           adjacency: buildAdjacency(surface, seamData.links),
           edgeRisk: seamData.edgeRisk,
           matchedEdgePairs: seamData.matchedEdgePairs,
-          ambiguousEdgePairs: seamData.ambiguousEdgePairs,
           seamLinkCount: seamData.links.length,
           candidatePairCount: seamData.candidatePairCount,
           pairCheckCount: seamData.pairCheckCount,
@@ -31871,6 +31877,7 @@
         if (analysis.modified.length && options.allowOverwriteModified !== true) {
           throw new Error("\u90E8\u5206\u9636\u6BB5\u8D34\u56FE\u5DF2\u88AB\u624B\u7ED8\u4FEE\u6539\uFF0C\u987B\u663E\u5F0F\u786E\u8BA4\u540E\u624D\u80FD\u8986\u76D6");
         }
+        var layered = typeof Format !== "undefined" && Format && (Format.single_texture || Format.single_texture_default);
         var planByKey = {};
         analysis.plans.forEach(function(plan) {
           planByKey[plan.source.uuid + ":" + plan.stage] = plan;
@@ -31897,7 +31904,13 @@
               if (!plan) throw new Error("\u7F3A\u5C11\u9636\u6BB5\u8D34\u56FE\u8BA1\u5212: " + stage.stage);
               var texture = plan.existing;
               if (!texture) {
-                texture = new Texture({ name: plan.name, folder: result.sourceFolder || "" });
+                texture = new Texture({
+                  name: plan.name,
+                  folder: result.sourceFolder || "",
+                  render_mode: layered ? "layered" : "default",
+                  // Keep the generated stages out of the viewport's stack until toggled on.
+                  visible: !layered
+                });
                 created.push(texture);
               } else {
                 updated.push(texture);
