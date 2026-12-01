@@ -231,6 +231,10 @@ function spreadRateFor(effect, diffusionSpeed, surface) {
     return referencePixels * referenceTexelModelSize(surface) * normalizedSpeed(diffusionSpeed);
 }
 
+function ridgeBandWidthFor(surface, settings) {
+    return settings.paintLossSourceDensity > 0 ? 3 * referenceTexelModelSize(surface) : 0;
+}
+
 function makeTraversable(surface, referencePixels) {
     var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.patches);
     var count = hasNodes ? surface.nodeCount : surface.mask.length;
@@ -323,7 +327,7 @@ function prepareDamageFields(surface, graph, fields, settings, referencePixels) 
     var paintLossSeeds = makePaintLossSeeds(fields, settings.paintLossSourceDensity, traversable);
     var paintLossArrival = graph
         ? surfaceGraphService.computeArrivalTimes(surface, graph, paintLossSeeds,
-            spreadRateFor('paintLoss', settings.diffusionSpeed, surface), traversable, 1)
+            spreadRateFor('paintLoss', settings.diffusionSpeed, surface), traversable, 1, true)
         : seedArrivals(paintLossSeeds, traversable);
     var corrosionSeeds = makeCorrosionSeeds(fields, paintLossArrival,
         settings.paintLossSourceDensity > 0, settings.corrosionSourceDensity, traversable);
@@ -340,7 +344,7 @@ async function prepareDamageFieldsAsync(surface, graph, fields, settings, refere
     var paintLossArrival = graph
         ? await surfaceGraphService.computeArrivalTimesAsync(surface, graph, paintLossSeeds,
             spreadRateFor('paintLoss', settings.diffusionSpeed, surface), traversable,
-            function (value) { if (onProgress) onProgress(value * 0.45, '计算掉漆扩散'); }, 1, shouldCancel)
+            function (value) { if (onProgress) onProgress(value * 0.45, '计算掉漆扩散'); }, 1, shouldCancel, true)
         : seedArrivals(paintLossSeeds, traversable);
     var corrosionSeeds = makeCorrosionSeeds(fields, paintLossArrival,
         settings.paintLossSourceDensity > 0, settings.corrosionSourceDensity, traversable);
@@ -511,7 +515,7 @@ function generateAgingStages(sources, surface, options) {
         throw new Error('模型表面像素实例超过生成上限；请减少重叠 UV 面或降低贴图分辨率。');
     }
     var graph = hasNodes && (settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0)
-        ? surfaceGraphService.buildSurfaceGraph(surface) : null;
+        ? surfaceGraphService.buildSurfaceGraph(surface, ridgeBandWidthFor(surface, settings)) : null;
     var fields = buildFields(surface, settings.seed, graph);
     var damage = settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0
         ? prepareDamageFields(surface, graph, fields, settings, sourceList[0].data)
@@ -557,7 +561,7 @@ async function generateAgingStagesAsync(sources, surface, options, onProgress) {
     }
     var shouldCancel = typeof options.shouldCancel === 'function' ? options.shouldCancel : null;
     var graph = hasNodes && (settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0)
-        ? surfaceGraphService.buildSurfaceGraph(surface) : null;
+        ? surfaceGraphService.buildSurfaceGraph(surface, ridgeBandWidthFor(surface, settings)) : null;
     if (shouldCancel && shouldCancel()) throw new Error('做旧贴图生成已取消');
     var fields = await buildFieldsAsync(surface, settings.seed, graph, shouldCancel, function (value, message) {
         if (typeof onProgress === 'function') onProgress(0.02 + value * 0.18, message);

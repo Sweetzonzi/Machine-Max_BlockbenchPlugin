@@ -47,6 +47,8 @@ function makeFoldedSurface(gap = 0, alongOffset = 0) {
             center: patchIndex === 0 ? [0.5, 1, 0] : [sharedX, 1 + alongOffset, 0.5],
             normal,
             pixelDensity: 1,
+            stepU: patchIndex === 0 ? [0.5, 0, 0] : [0, 0, 0.5],
+            stepV: [0, 1, 0],
             corners,
             edges: [sharedEdge],
         });
@@ -139,6 +141,62 @@ describe('services/aging_surface_graph', () => {
         expect(graph.seamLinkCount).toBeGreaterThan(0);
         expect(Number.isFinite(arrival[13])).toBe(true);
         expect(arrival[13]).toBeLessThan(0.2);
+    });
+
+    test('单个掉漆源沿凸棱更快，同距离向面内、跨棱及普通锈蚀传播保持原速', async () => {
+        const surface = makeFoldedSurface();
+        const [north, east] = surface.patches;
+        Object.assign(north, { faceKey: 'north' });
+        Object.assign(east, { cubeIndex: north.cubeIndex, faceKey: 'east' });
+        north.edges[0].neighborFace = 'east';
+        east.edges[0].neighborFace = 'north';
+        const graph = graphService.buildSurfaceGraph(surface, 1);
+        const seeds = new Float32Array(surface.nodeCount).fill(-1);
+        seeds[5] = 0;
+        const baseline = graphService.computeArrivalTimes(surface, graph, seeds, 10);
+        const paint = graphService.computeArrivalTimes(surface, graph, seeds, 10, null, 1, true);
+
+        expect(baseline[2]).toBeCloseTo(0.1); // one unit along the ridge
+        expect(baseline[3]).toBeCloseTo(0.1); // one unit into the face
+        expect(paint[2]).toBeCloseTo(0.1 / 3);
+        expect(paint[8]).toBe(paint[2]); // same bonus in both directions
+        expect(paint[3]).toBe(baseline[3]);
+        expect(paint[13]).toBe(baseline[13]); // straight across the fold
+        // One row inward has half the boost; the outer edge of the band has none.
+        for (const [node, speed] of [[4, 2], [3, 1]]) {
+            const localSeeds = new Float32Array(surface.nodeCount).fill(-1);
+            localSeeds[node] = 0;
+            const arrival = graphService.computeArrivalTimes(surface, graph, localSeeds, 10, null, 1, true);
+            expect(arrival[node - 3]).toBeCloseTo(0.1 / speed);
+        }
+        expect(await graphService.computeArrivalTimesAsync(surface, graph, seeds, 10, null, null, 1, null, true))
+            .toEqual(paint);
+        const noPaintGraph = graphService.buildSurfaceGraph(surface);
+        expect(noPaintGraph.ridgeCostReduction).toBeNull();
+        expect(graphService.computeArrivalTimes(surface, noPaintGraph, seeds, 10)).toEqual(baseline);
+    });
+
+    test('凹棱和单纯共面拼缝没有掉漆加速', () => {
+        const concave = makeFoldedSurface();
+        const second = concave.patches[1];
+        second.center[2] *= -1;
+        second.normal[0] *= -1;
+        second.stepU[2] *= -1;
+        for (let node = 9; node < 18; node++) concave.nodePositions[node * 3 + 2] *= -1;
+        expect(graphService.buildSurfaceGraph(concave, 1).ridgeCostReduction).toBeNull();
+        expect(graphService.buildSurfaceGraph(makeTJunctionSurface(), 1).ridgeCostReduction).toBeNull();
+    });
+
+    test('共面接片只取消它覆盖的那一段凸棱加速，两侧都不产生假掉漆带', () => {
+        const surface = makeFoldedSurface();
+        surface.patches.push({
+            cubeIndex: 2, center: [1.5, 0.5, 0], normal: [0, 0, -1], eligible: false,
+            edges: [{ a: [1, 1.25, 0], b: [1, 0, 0], nodes: [] }],
+        });
+        const graph = graphService.buildSurfaceGraph(surface, 1);
+        expect(graph.matchedEdgePairs).toBe(3);
+        for (const node of [2, 5, 9, 12]) expect(graph.ridgeCostReduction[node * 4 + 1]).toBe(0);
+        for (const node of [8, 15]) expect(graph.ridgeCostReduction[node * 4 + 1]).toBeGreaterThan(0);
     });
 
     test('跨 Cube 边线错位在 0.01 模型单位内可传播，超出则不连接', () => {
@@ -267,7 +325,7 @@ describe('services/aging_surface_graph', () => {
 
     test('4913 个分离 Cube 保留各自 12 条接缝，不产生跨 Cube 候选', () => {
         const surface = makeSeparatedCubes(17);
-        const graph = graphService.buildSurfaceGraph(surface);
+        const graph = graphService.buildSurfaceGraph(surface, 3);
         expect(graph.matchedEdgePairs).toBe(4913 * 12);
         expect(graph.seamLinkCount).toBe(graph.matchedEdgePairs);
         expect(graph.candidatePairCount).toBe(0);

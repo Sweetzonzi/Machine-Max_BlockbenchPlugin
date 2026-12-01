@@ -6,6 +6,8 @@ var MAX_EDGE_MATCHES = 150000;
 var MAX_SEAM_LINKS = 1000000;
 // Model units; the tiny slack keeps nominal 0.01 offsets inclusive after transforms.
 var CROSS_CUBE_EDGE_ALIGNMENT_TOLERANCE = 0.01 + 1e-9;
+var MAX_RIDGE_SPEED_BONUS = 2;
+var NEIGHBOR_DIRECTION_COUNT = 4;
 
 function distance3(a, b) {
     var x = a[0] - b[0];
@@ -214,7 +216,9 @@ function makeEdgeMatch(a, b, tolerance) {
 
 function seamMatch(a, b, low, high, tolerance) {
     var normalDot = dot3(a.patch.normal, b.patch.normal);
-    var risk = Math.abs(normalDot) > 0.995 ? 0.2 : (faceCreaseAngle(a, b, a.direction) > 0 ? 0.82 : 0.12);
+    var nearFlat = Math.abs(normalDot) > 0.995;
+    var convex = !nearFlat && faceCreaseAngle(a, b, a.direction) > 0;
+    var risk = nearFlat ? 0.2 : (convex ? 0.82 : 0.12);
     if (patchEligible(a.patch) !== patchEligible(b.patch)) {
         risk = 0.12;
     }
@@ -224,6 +228,8 @@ function seamMatch(a, b, low, high, tolerance) {
         edgeB: b,
         intervalA: { low: low, high: high },
         risk: risk,
+        convex: convex,
+        sameFacing: normalDot > 0.995,
         tolerance: tolerance,
     };
 }
@@ -258,7 +264,101 @@ function appendSeamLinks(match, surface, links) {
     appendNearest(samplesB, samplesA);
 }
 
-function buildSeamLinks(surface) {
+function projectInterval(low, high, from, to) {
+    var offset = dot3(subtract3(from.a, to.a), to.direction);
+    var slope = dot3(from.direction, to.direction);
+    var x = offset + low * slope;
+    var y = offset + high * slope;
+    return [Math.max(0, Math.min(x, y)), Math.min(to.length, Math.max(x, y))];
+}
+
+function addInterval(map, edge, low, high) {
+    if (high <= low) return;
+    var intervals = map.get(edge);
+    if (!intervals) map.set(edge, intervals = []);
+    intervals.push([low, high]);
+}
+
+function mergeIntervals(map) {
+    map.forEach(function (intervals) {
+        intervals.sort(function (a, b) { return a[0] - b[0]; });
+        var count = 1;
+        for (var i = 1; i < intervals.length; i++) {
+            var previous = intervals[count - 1];
+            var next = intervals[i];
+            if (next[0] > previous[1]) intervals[count++] = next;
+            else previous[1] = Math.max(previous[1], next[1]);
+        }
+        intervals.length = count;
+    });
+}
+
+function firstIntervalAtOrAfter(intervals, parameter) {
+    var low = 0;
+    var high = intervals.length;
+    while (low < high) {
+        var mid = (low + high) >> 1;
+        if (intervals[mid][1] < parameter) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
+function forEachUncoveredInterval(low, high, covered, visit) {
+    if (covered) {
+        for (var i = firstIntervalAtOrAfter(covered, low); i < covered.length && covered[i][0] < high; i++) {
+            if (low < covered[i][0]) visit(low, covered[i][0]);
+            low = Math.max(low, covered[i][1]);
+            if (low >= high) return;
+        }
+    }
+    if (low < high) visit(low, high);
+}
+
+function buildRidgeIntervals(matches) {
+    var flat = new Map();
+    var ridges = new Map();
+    matches.forEach(function (match) {
+        if (!match.sameFacing) return;
+        var a = match.edgeA;
+        var b = match.edgeB;
+        var across = cross3(a.patch.normal, a.direction);
+        // A flat patch must continue on the other side, not just overlap the first patch.
+        var sideA = dot3(subtract3(a.patch.center, a.a), across);
+        var sideB = dot3(subtract3(b.patch.center, b.a), across);
+        if (sideA * sideB >= 0) return;
+        var low = match.intervalA.low;
+        var high = match.intervalA.high;
+        var projected = projectInterval(low, high, a, b);
+        addInterval(flat, a, low, high);
+        addInterval(flat, b, projected[0], projected[1]);
+    });
+    mergeIntervals(flat);
+    matches.forEach(function (match) {
+        var a = match.edgeA;
+        var b = match.edgeB;
+        if (!match.convex || !patchEligible(a.patch) || !patchEligible(b.patch)) return;
+        // Suppress both sides of a buried ridge where either face has a flat continuation.
+        forEachUncoveredInterval(match.intervalA.low, match.intervalA.high, flat.get(a), function (lowA, highA) {
+            var projected = projectInterval(lowA, highA, a, b);
+            forEachUncoveredInterval(projected[0], projected[1], flat.get(b), function (lowB, highB) {
+                var restored = projectInterval(lowB, highB, b, a);
+                addInterval(ridges, a, Math.max(lowA, restored[0]), Math.min(highA, restored[1]));
+                addInterval(ridges, b, lowB, highB);
+            });
+        });
+    });
+    mergeIntervals(ridges);
+    return ridges;
+}
+
+function neighborDirections(patch) {
+    var u = patch.stepU;
+    var v = patch.stepV;
+    return [u, v, [u[0] + v[0], u[1] + v[1], u[2] + v[2]], subtract3(u, v)];
+}
+
+function buildSeamLinks(surface, ridgeBandWidth) {
     var tolerance = modelTolerance(surface);
     var edges = [];
     var cubeFaces = new Map();
@@ -373,20 +473,41 @@ function buildSeamLinks(surface) {
     });
 
     var risk = new Float32Array(surface.nodeCount);
+    var ridgeIntervals = ridgeBandWidth > 0 ? buildRidgeIntervals(matches) : null;
+    // Four undirected UV grid steps; store the reduction in squared step length.
+    var ridgeCostReduction = ridgeIntervals && ridgeIntervals.size
+        ? new Float32Array(surface.nodeCount * NEIGHBOR_DIRECTION_COUNT) : null;
     var radius = Math.max(1e-4, 3 / Math.max(Number(surface.medianPixelDensity) || 1, 1e-4));
     surface.patches.forEach(function (patch) {
         if (!patch.grid) return;
+        var ridgeAxes;
+        if (ridgeCostReduction && patch.edges.some(function (edge) { return ridgeIntervals.has(edge); })) {
+            var directions = neighborDirections(patch);
+            ridgeAxes = patch.edges.map(function (edge) {
+                var intervals = ridgeIntervals.get(edge);
+                if (!intervals) return null;
+                return {
+                    intervals: intervals,
+                    alongSquared: directions.map(function (direction) {
+                        var lengthSquared = dot3(direction, direction);
+                        var along = dot3(direction, edge.direction);
+                        return lengthSquared > 0 ? Math.min(1, along * along / lengthSquared) : 0;
+                    }),
+                };
+            });
+        }
         for (var y = 0; y < patch.height; y++) {
             for (var x = 0; x < patch.width; x++) {
                 var nodeId = patch.grid[y * patch.width + x];
                 if (nodeId < 0) continue;
                 var point = nodePosition(surface, nodeId);
                 var value = 0;
-                patch.edges.forEach(function (edge) {
+                patch.edges.forEach(function (edge, edgeIndex) {
                     var direction = subtract3(edge.b, edge.a);
                     var lengthSquared = dot3(direction, direction);
                     if (!lengthSquared) return;
-                    var t = Math.max(0, Math.min(1, dot3(subtract3(point, edge.a), direction) / lengthSquared));
+                    var projection = dot3(subtract3(point, edge.a), direction) / lengthSquared;
+                    var t = Math.max(0, Math.min(1, projection));
                     var nearest = [
                         edge.a[0] + direction[0] * t,
                         edge.a[1] + direction[1] * t,
@@ -394,6 +515,19 @@ function buildSeamLinks(surface) {
                     ];
                     var distance = distance3(point, nearest);
                     value = Math.max(value, edge.risk * Math.exp(-distance / radius));
+                    var ridge = ridgeAxes && ridgeAxes[edgeIndex];
+                    if (!ridge || distance >= ridgeBandWidth) return;
+                    var parameter = projection * edge.length;
+                    var interval = ridge.intervals[firstIntervalAtOrAfter(ridge.intervals, parameter)];
+                    if (!interval || parameter < interval[0]) return;
+                    // Shorten only the component parallel to the ridge, never the transverse component.
+                    var alongScale = 1 / (1 + MAX_RIDGE_SPEED_BONUS * (1 - distance / ridgeBandWidth));
+                    var reduction = 1 - alongScale * alongScale;
+                    var offset = nodeId * NEIGHBOR_DIRECTION_COUNT;
+                    for (var i = 0; i < NEIGHBOR_DIRECTION_COUNT; i++) {
+                        var weight = reduction * ridge.alongSquared[i];
+                        if (weight > ridgeCostReduction[offset + i]) ridgeCostReduction[offset + i] = weight;
+                    }
                 });
                 risk[nodeId] = value;
             }
@@ -404,6 +538,7 @@ function buildSeamLinks(surface) {
         edges: edges,
         links: links,
         edgeRisk: risk,
+        ridgeCostReduction: ridgeCostReduction,
         matchedEdgePairs: matches.length,
         candidatePairCount: candidatePairCount,
         pairCheckCount: pairCheckCount,
@@ -488,7 +623,7 @@ function relax(arrival, heap, from, to, cost, spreadRate, maxArrival, traversabl
     }
 }
 
-function visitNeighbors(surface, graph, arrival, heap, nodeId, spreadRate, traversable, expansionLimit) {
+function visitNeighbors(surface, graph, arrival, heap, nodeId, spreadRate, traversable, expansionLimit, ridgeCostReduction) {
     var patch = surface.patches[surface.nodePatch[nodeId]];
     var local = nodeId - patch.nodeStart;
     var x = local % patch.width;
@@ -503,6 +638,13 @@ function visitNeighbors(surface, graph, arrival, heap, nodeId, spreadRate, trave
             if (neighbor < 0) continue;
             if (dx && dy && (patch.grid[y * patch.width + nx] < 0 || patch.grid[ny * patch.width + x] < 0)) continue;
             var cost = nodeDistance(surface, nodeId, neighbor);
+            if (ridgeCostReduction) {
+                // Axes are unsigned; use the weaker endpoint for the same cost in both directions.
+                var axis = dy === 0 ? 0 : (dx === 0 ? 1 : (dx === dy ? 2 : 3));
+                var reduction = Math.min(ridgeCostReduction[nodeId * NEIGHBOR_DIRECTION_COUNT + axis],
+                    ridgeCostReduction[neighbor * NEIGHBOR_DIRECTION_COUNT + axis]);
+                if (reduction > 0) cost *= Math.sqrt(1 - reduction);
+            }
             relax(arrival, heap, nodeId, neighbor, cost, spreadRate, expansionLimit, traversable);
         }
     }
@@ -523,26 +665,28 @@ function initialArrival(seedStart, traversable) {
     return { arrival: arrival, heap: heap };
 }
 
-function computeArrivalTimes(surface, graph, seedStart, spreadRate, traversable, maxArrival) {
+function computeArrivalTimes(surface, graph, seedStart, spreadRate, traversable, maxArrival, alongRidges) {
     var state = initialArrival(seedStart, traversable);
     var arrival = state.arrival;
     var heap = state.heap;
     var expansionLimit = maxArrival == null ? 1 : Math.min(1, maxArrival);
+    var ridgeCostReduction = alongRidges ? graph.ridgeCostReduction : null;
     if (!(spreadRate > 0)) return arrival;
     var entry;
     while ((entry = heap.pop())) {
         if (entry.value !== arrival[entry.node]) continue;
         if (traversable && !traversable[entry.node]) continue;
-        visitNeighbors(surface, graph, arrival, heap, entry.node, spreadRate, traversable, expansionLimit);
+        visitNeighbors(surface, graph, arrival, heap, entry.node, spreadRate, traversable, expansionLimit, ridgeCostReduction);
     }
     return arrival;
 }
 
-async function computeArrivalTimesAsync(surface, graph, seedStart, spreadRate, traversable, onProgress, maxArrival, shouldCancel) {
+async function computeArrivalTimesAsync(surface, graph, seedStart, spreadRate, traversable, onProgress, maxArrival, shouldCancel, alongRidges) {
     var state = initialArrival(seedStart, traversable);
     var arrival = state.arrival;
     var heap = state.heap;
     var expansionLimit = maxArrival == null ? 1 : Math.min(1, maxArrival);
+    var ridgeCostReduction = alongRidges ? graph.ridgeCostReduction : null;
     if (!(spreadRate > 0)) return arrival;
     var processed = 0;
     var total = seedStart.length;
@@ -551,7 +695,7 @@ async function computeArrivalTimesAsync(surface, graph, seedStart, spreadRate, t
         if (processed % 4096 === 0 && shouldCancel && shouldCancel()) throw new Error('做旧贴图生成已取消');
         if (entry.value !== arrival[entry.node]) continue;
         if (traversable && !traversable[entry.node]) continue;
-        visitNeighbors(surface, graph, arrival, heap, entry.node, spreadRate, traversable, expansionLimit);
+        visitNeighbors(surface, graph, arrival, heap, entry.node, spreadRate, traversable, expansionLimit, ridgeCostReduction);
         processed++;
         if (processed % 4096 === 0) {
             if (typeof onProgress === 'function') onProgress(Math.min(processed / Math.max(total, 1), 0.99));
@@ -562,11 +706,12 @@ async function computeArrivalTimesAsync(surface, graph, seedStart, spreadRate, t
     return arrival;
 }
 
-function buildSurfaceGraph(surface) {
-    var seamData = buildSeamLinks(surface);
+function buildSurfaceGraph(surface, ridgeBandWidth) {
+    var seamData = buildSeamLinks(surface, ridgeBandWidth);
     return {
         adjacency: buildAdjacency(surface, seamData.links),
         edgeRisk: seamData.edgeRisk,
+        ridgeCostReduction: seamData.ridgeCostReduction,
         matchedEdgePairs: seamData.matchedEdgePairs,
         seamLinkCount: seamData.links.length,
         candidatePairCount: seamData.candidatePairCount,
