@@ -170,8 +170,9 @@ describe('schema ↔ Codec 差异登记', () => {
         // 上游 b220cde2 起 reactive_armor 正式开放，21 + 1 = 22。
         // 上游 4fcd56e6 起 joint_driver 正式开放，22 + 1 = 23。
         // 上游 38b90f8e 起 coupler 正式开放，23 + 1 = 24。
-        expect(Object.keys(SubsystemDispatchCodec.codecs)).toHaveLength(24);
-        expect(ssTypes.getAllTypes()).toHaveLength(24);
+        // 上游 2026-12 新增 warhead 与 basic_ai，24 + 2 = 26。
+        expect(Object.keys(SubsystemDispatchCodec.codecs)).toHaveLength(26);
+        expect(ssTypes.getAllTypes()).toHaveLength(26);
         for (const type of removed) {
             expect(SubsystemDispatchCodec.codecs[type]).toBeUndefined();
             expect(ssTypes.getTypeMeta(type)).toBeNull();
@@ -315,13 +316,58 @@ describe('schema ↔ Codec 差异登记', () => {
         })).toThrow();
     });
 
-    test('上游 4fcd56e6 / 01224841：24 种类型与注册表一一对应', () => {
-        expect(Object.keys(SubsystemDispatchCodec.codecs)).toHaveLength(24);
+    test('上游 4fcd56e6 / 01224841：26 种类型与注册表一一对应', () => {
+        expect(Object.keys(SubsystemDispatchCodec.codecs)).toHaveLength(26);
         expect(SubsystemDispatchCodec.codecs['machine_max:joint_driver']).toBeTruthy();
         expect(SubsystemDispatchCodec.codecs['machine_max:coupler']).toBeTruthy();
         expect(ssTypes.getTypeMeta('machine_max:joint_driver').displayName)
             .toBe('动画关节执行器');
         expect(ssTypes.needsConnector('machine_max:joint_driver')).toBe(true);
+    });
+
+    test('上游 2026-12：warhead / basic_ai 可往返且类型元数据完整', () => {
+        // 弹头：安装级只有型号引用；引信/装药是型号静态属性里的两个关键模块
+        const warhead = SubsystemDispatchCodec.decode({
+            type: 'machine_max:warhead',
+            definition: 'mute_steel:standard_warhead',
+        });
+        expect(warhead.definition).toBe('mute_steel:standard_warhead');
+        expect(SubsystemDispatchCodec.encode(warhead)).toEqual({
+            type: 'machine_max:warhead',
+            definition: 'mute_steel:standard_warhead',
+        });
+        expect(ssTypes.getModuleNames('machine_max:warhead')).toEqual(['fuze', 'charge']);
+        expect(ssTypes.getModules('machine_max:warhead').every((m) => m.critical)).toBe(true);
+        expect(ssTypes.needsConnector('machine_max:warhead')).toBe(false);
+
+        // 基础 AI：aim_outputs 是平铺的频道表、orient 是目标关系表，两块原样往返
+        const ai = SubsystemDispatchCodec.decode({
+            type: 'machine_max:basic_ai',
+            definition: 'machine_max:basic_ai_gunner',
+            aim_outputs: { crew_gunner_control: ['subsystem.machine_max.main_controller'] },
+            orient: {
+                target_relations: [
+                    { type: 'team', relation: 'friendly', name: 'blue' },
+                    { type: 'any', relation: 'hostile' },
+                ],
+            },
+        });
+        const aiEncoded = SubsystemDispatchCodec.encode(ai);
+        expect(aiEncoded.aim_outputs)
+            .toEqual({ crew_gunner_control: ['subsystem.machine_max.main_controller'] });
+        expect(aiEncoded.orient.target_relations).toHaveLength(2);
+        expect(aiEncoded.outputs).toBeUndefined();
+        // 空表按默认值省略，写出最简 JSON
+        const minimal = SubsystemDispatchCodec.encode({
+            type: 'machine_max:basic_ai',
+            definition: 'machine_max:basic_ai_gunner',
+            aim_outputs: {},
+            orient: {},
+        });
+        expect(minimal).toEqual({
+            type: 'machine_max:basic_ai',
+            definition: 'machine_max:basic_ai_gunner',
+        });
     });
 
     test('D13：track_controller / track_drive 已补齐', () => {

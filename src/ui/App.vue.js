@@ -40,6 +40,8 @@ require('./components/KeyValueEditor.vue.js');
 
 require('./components/SignalTargetEditor.vue.js');
 
+require('./components/RuleListEditor.vue.js');
+
 require('./components/LocatorPicker.vue.js');
 
 require('./KeyNameEditor.vue.js');
@@ -923,8 +925,13 @@ const MM_MAIN_PANEL_OPTIONS = {
                 });
                 return;
             }
-            // 选中 Outliner 元素时清空子系统虚拟选择
-            this.subsystemSelection = { spKey: '', subsystemKey: '' };
+            // 选中 Outliner 元素时清空子系统虚拟选择。
+            // 例外：runConfigEdit 写完派发的合成 update_selection（只为触发原生 Validator）
+            // 不代表用户改了选中项——此时清掉虚拟选择会让面板每改一个字段就跳回子零件。
+            var synthetic = typeof undo.isSyntheticSelection === 'function' && undo.isSyntheticSelection();
+            if (!synthetic) {
+                this.subsystemSelection = { spKey: '', subsystemKey: '' };
+            }
             // Group 不在 Outliner.selected 中（Group 继承自 OutlinerNode 而非 OutlinerElement）
             // 优先用 Group.first_selected；其次取 Outliner.selected[0]（Cube/Locator 等）
             var best = (typeof Group !== 'undefined' && Group.first_selected) || sel[0];

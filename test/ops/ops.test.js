@@ -265,6 +265,32 @@ describe('ops.setField', () => {
         expect(changed[0].payload.persist).toBe(true);
         expect(changed[0].payload.label).toContain('mass');
     });
+
+    test('runConfigEdit 的 update_selection 是合成事件，派发结束后复位', () => {
+        const cfg = helpers.createConfig();
+        installFakeUndo(cfg);
+        const observed = [];
+        global.Blockbench = {
+            dispatchEvent: function (name) {
+                if (name === 'update_selection') observed.push(undo.isSyntheticSelection());
+            },
+        };
+        try {
+            const r = ops.setField(cfg, {
+                path: ['parts', 'hull', 'variants', 'default', 'sub_parts',
+                    'sub_part.machine_max.main', 'mass'],
+                value: 43,
+                source: 'ui',
+            });
+            expect(r.ok).toBe(true);
+        } finally {
+            delete global.Blockbench;
+        }
+        // 派发期间为 true（面板据此跳过「清空虚拟子系统选择」），之后必须复位，
+        // 否则用户下一次真点选元素也不会切回子零件面板。
+        expect(observed).toEqual([true]);
+        expect(undo.isSyntheticSelection()).toBe(false);
+    });
 });
 
 describe('ops.markSubPart', () => {
@@ -778,6 +804,41 @@ describe('collectIssues：DANGLING_SIGNAL_TARGET', () => {
         expect(found[0].severity).toBe('warning');
         expect(found[0].message).toContain('交互区只发不收');
         expect(found[0].path.subPartKey).toBe('sub_part.machine_max.main');
+    });
+
+    test('basic_ai 的 orient.target_relations 不被当成信号表', () => {
+        // 回归：规则表的形状也是 { key: [...] }，但数组里是规则对象，不能按信号表收集
+        const cfg = helpers.createConfig();
+        const sp = cfg.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
+        sp.subsystems['subsystem.machine_max.ai'] = {
+            type: 'machine_max:basic_ai',
+            definition: 'machine_max:basic_ai_gunner',
+            aim_outputs: {},
+            orient: {
+                target_relations: [
+                    { type: 'team', relation: 'friendly', name: 'blue' },
+                    { type: 'any', relation: 'hostile' },
+                ],
+            },
+        };
+        const issues = collectIssues(cfg);
+        expect(issues.some(function (p) { return p.code === 'dangling_signal_target'; })).toBe(false);
+    });
+
+    test('basic_ai 的 aim_outputs 与其它信号表同口径校验', () => {
+        const cfg = helpers.createConfig();
+        const sp = cfg.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
+        sp.subsystems['subsystem.machine_max.ai'] = {
+            type: 'machine_max:basic_ai',
+            definition: 'machine_max:basic_ai_gunner',
+            aim_outputs: { crew_gunner_control: ['subsystem.machine_max.missing'] },
+            orient: {},
+        };
+        const issues = collectIssues(cfg);
+        const found = issues.filter(function (p) { return p.code === 'dangling_signal_target'; });
+        expect(found).toHaveLength(1);
+        expect(found[0].severity).toBe('error');
+        expect(found[0].path.field).toBe('aim_outputs');
     });
 
     test('跨子零件重名 → duplicate_name（名字在零件内唯一）', () => {

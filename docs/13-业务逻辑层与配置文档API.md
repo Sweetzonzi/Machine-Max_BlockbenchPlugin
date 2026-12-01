@@ -147,11 +147,11 @@ P2 之后两个面板不再直接写配置；P3 之后计算属性也不写配�
 
 - **默认值双源已清（P3）**：`createHitBoxConfig()` 改为 `HitBoxCodec.decode({ id:'part', type:'box' })`，删除 `config.js` 内联 `HIT_BOX_DEFAULTS`；新建碰撞箱 `material` 与导入默认值统一为 `machine_max:default`。`config_defaults.js` 仍标记 `@deprecated` 且无人引用。
 - **碰撞箱材质补校验**：`machine_max:default` 是 Java `MaterialAttr.DEFAULT` 的兜底 id，不在内容包材质表里，**不能按“不存在”处理**；但 `''` 不是合法 ResourceLocation，`material_ref_missing` 只对“非 default 且不在材质表”的 id 报。面板下拉补「（未选择）」与「默认材质」两项，空值/未知值在面板内红框提示，`collectIssues` 与导出闸门同步拦截。
-- **子系统类型数**：上游 builtin schema **24** 种（权威）；插件 Codec **24** 种（D13 已补 `track_controller` / `track_drive`，5 个 WIP 已按 D18 删除，装弹机拆分后 `regen_loader` → `regen_ammo_rack` / `ammo_rack` / `ammo_loader`，`lighting` 改名 `light`，`4fcd56e6` 新增 `joint_driver`，`38b90f8e` 新增 `coupler`）；Java 枚举另含 WIP 占位，不作依据。见 §3.2。
+- **子系统类型数**：上游 builtin schema **26** 种（权威）；插件 Codec **26** 种（D13 已补 `track_controller` / `track_drive`，5 个 WIP 已按 D18 删除，装弹机拆分后 `regen_loader` → `regen_ammo_rack` / `ammo_rack` / `ammo_loader`，`lighting` 改名 `light`，`4fcd56e6` 新增 `joint_driver`，`38b90f8e` 新增 `coupler`，`98d14ac4` 新增 `warhead` / `basic_ai`）；Java 枚举另含 WIP 占位，不作依据。见 §3.2。
 - **信号默认值已切换**：`subsystem_types.js` 的 `speed_outputs` / `gear_outputs` / 履带 `force_outputs` 等默认目标已改为 `['local','global']`（D19）；新建子系统不再产生 `subpart` / `vehicle` 无效目标。
 - **单子零件简写的落点错误**：`VariantCodec.sub_parts` 用 `Codec.either`，单对象会包成 `{ default: sp }`，而 schema 规定单子零件应落到 `sub_part.<ns>.main`；导出时 `default` 又满足 unwrap 条件，形成「内存 key 非法、文件形态却正确」的隐性错误（§5.3）。P2 未改 `either` 的 sub_parts 分支（P1 的 `projection.in` 已显式包 `sub_part.<ns>.main`）。
 - **默认名命名空间**：`generateDefaultName()` 省略 `context.namespace` 时落 `machine_max`（共享词汇），四类实体一致；`config.namespace` 只用于导出目录与图标地址，新建实体不跟它走（D32）。
-- **版本**：`package.json` / `bbplugin.json` 为 0.9.0。
+- **版本**：`package.json` / `bbplugin.json` 为 0.10.0。
 - **AGENTS.md** 多处行数已随 P2 更新；仍有少量历史文档（docs/11）保留 `core/operations.js` 的旧路径说明，以本文件为准。
 
 ---
@@ -182,7 +182,31 @@ src/doc/field_specs.generated.js（含 provenance）
 
 ### 3.2 快照状态与类型真值
 
-**当前状态（P2 已完成）**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 当前工作树一致，共 529 个文件；来源标记为 **`048be977+worktree`**（84 份 en_us schema；内置 19 materials / 29 connectors / **65** subsystems / 7 control_groups）。coupler（锁扣）的安装级字段现为 `definition`、`connector` 与可选 `state_outputs`，后者按整个装配体信号存储发布扣合状态；吸附/锁止与分离冲量参数仍在型号定义静态属性中。上游还新增 `track_wheel` 材质、空控制器集、重载旋转与平动 joint_driver 型号，并更新 launcher 静态 schema：发射修正角和最大角速度现属于 launcher，旧的 weapon_controller `fire_correction_angle_deg` 已移除。此前实现的 coupler 高级连接点约束、internal/共享端错误校验及 `fixed_rigid` 连接点仍有效；`4fcd56e6` 起的 `joint_driver`、`variant.controllers`、`gearbox.clutch_outputs`、`wheel` 的 `xr` 自由滚动轴、`camera_discovery_targets`、`interact_box.condition` MoLang 表达式、`sounds` 子块、`machine_max:light`、`loader_*`、`seat.interact_inputs` 与 7 个 control_groups 也保持不变。
+**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **549** 个文件；来源标记为 **`64451dcd`**（88 份 en_us schema；内置 19 materials / 29 connectors / **69** subsystems / 7 control_groups；`sync-builtin --check` 与 `gen-field-specs --check` 零漂移）。
+
+`64451dcd` 把 basic_ai 的目标关系规则压平为 **`type + relation + 参数`**：`orient.target_relations` 的每一项不再包一层选择器对象——`type` 判别（`team` / `entity_type` / `entity_type_tag` / `any` / `hostility`）、`relation` 给出关系、该类型的参数写在同一层（`team`→`name`，`entity_type` / `entity_type_tag`→`id`，`hostility`→`value`，`any` 无参数）。schema 用五支 `oneOf` + `definitions` 表达，每支都带 `required` 与 `additionalProperties: false`，因此「恰好一组参数」由 schema 自身保证：上一版「一个/多个选择器只在加载期报错」的限制不存在了。同一提交把 `entity_type*` 的 `$ref` 笔误改成 `../../base/resource_location.schema.json`，两个选择器恢复资源位置校验，生成器不再打印降级警告。`aim_outputs` 的平铺结构（`0448efdc`）不变。插件侧另给 `doc/address` 加了 oneOf 的判别分支选择，`read` 能按规则的 `type` 找到 `name` / `id` / `value`。
+
+**`orient` 由规则表编辑器写入（`editor: 'rule_list'`，不再有 JSON 输入）**：`doc/rule_spec.js` 把 `orient` 的 spec 归一成「判别列 + 公共列 + 每支参数」，`lib/rule_edit.js` 负责数组操作，面板只渲染下拉/文本框：
+
+- 判别列 = 该支里 `enum` 只有一个取值的属性（现在是 `type`）；公共列 = 各支属性名与形状的交集（现在是 `relation`）；其余为每支自己的参数（`name` / `id` / `value`）。
+- 控件由 spec 节点形状决定：有 `enum` → 下拉；`references: 'resource'` → 资源位置输入框；其余 → 文本框。上游新增判别值时重新生成 `field_specs` 即可，中文词表（`constants.js` 的 `RULE_UI_VOCABULARY`）没跟上只会回落显示原值。
+- **切 `type` 时整行重建**，只保留该支的合法键（切到 `any` 会丢掉 `name`），从结构上排除「参数叠加」。
+- 行序即优先级，面板给 ↑↓ 与序号；`target_relations: []`（不锁定任何目标）与 `orient` 缺失或 `{}`（沿用旧行为）语义相反，两种状态分开显示，并提供「启用 / 恢复为未配置」。
+- 写回保留 `orient` 里的其它键（未知键交给校验提示，不静默删）；每次交互一条 `ops.setField` 撤销记录。
+
+**校验口径（别指望编辑期全拦）**：「未知 `type`」「参数叠加」在写入期就拦（`setField` → `validateWrite`，`completeness: false`）；「缺参数 / 空参数」只在导出闸门（`completeness: true`）拦——`oneOf` 逐支试配，所有支都失败时报规则下标上的 `type_mismatch`，所以面板能标红但拿不到逐参数原因。`minLength` / `pattern` 不进 `field_specs`（生成器只保留 `type` / `enum` / `references` / `required`），因此 `id` 的大小写、`entity_type_tag` 误写 `#` 前缀这类**格式错误目前没有闸门**（与 `definition` 等 `references: 'resource'` 字段同病），属已知缺口。
+
+> **上一版溯源 `0448efdc`（2026-12-01）**：`0448efdc` 只改 basic_ai 的安装侧输出接线：把 `98d14ac4` 引入的三层 `outputs.aim` 拍平成一级 **`aim_outputs`**（频道 → 目标名列表），与其它子系统的 `control_outputs` / `rotation_outputs` 同构。插件侧因此把该字段改回 `editor: 'signal_targets'`，`refs` / 信号流图 / 面板标红都回到与其它 `*_outputs` 相同的链路；`orient` 是唯一的嵌套块，继续用 JSON 编辑框。上游记录将来的驾驶族 / 常规输入族用 `move_outputs` / `regular_outputs`，不新增嵌套层级。同批提交里的桑塔纳踏板动画、Mute_Steel 的 `mute_7_hull`、Pack_Template 的 schema 副本都在内置包之外，不影响快照。
+
+> **更早的溯源 `98d14ac4`（2026-12-01）**：上游新增两个正式子系统类型（en_us schema 84 → 88 份），插件同步补齐 Codec、注册表、field_specs 与面板字段：
+>
+> 1. **`machine_max:warhead`（零件弹头）**：动态属性只有 `definition`——引信阈值（`fuze.min_impact_speed` / `trigger_load` / `delay`）、装药效果（`charge.warhead`，`type` 分派世界效果，内置 `machine_max:blast`）与手动起爆频道 `control_inputs` 都在型号定义静态属性里。弹头按碰撞箱的 `module` 指定起爆面：`module = fuze` 的面能触发，`charge` 是装药体，两块都是关键模块（`subsystem_types.js` 的 `modules` 因此登记 `fuze`/`charge`，`hit_box_module_unknown` 认这两个名字）。装到零件上不需要连接点、控制组或任何接线，是否起爆只取决于物理接触与碰撞箱条件。
+>
+> 2. **`machine_max:basic_ai`（基础 AI，无人炮手抽象）**：动态属性当时是 `definition` + `orient.target_relations`（**有序**目标关系表，先命中先决；每条规则 `relation` 必填且 `team` / `entity_type` / `entity_type_tag` / `any` / `hostility` 恰好一个）+ `outputs`（按信号族分组，当前只有 `aim`：频道 → 目标名）。`observe`（`scan_range` / `scan_interval_ticks`）与 `decide`（`engage_range` / `fire_allocation`）在型号静态属性里。两块嵌套结构当时都在面板里用 JSON 编辑框写入：块级形状（允许的键、`additionalProperties: false`）与 `relation` / `hostility` 枚举由 `field_specs` 校验，规则行「恰好一个选择器」的语义留在上游加载期判定（`oneOf` 分支只含 `required`，规格里保留 object 形状、丢弃该分支）。上游 `basic_ai_dynamic_attr.schema.json` 有两处 `$ref` 写成 `../base/resource_location.schema.json`（该文件实际在 `schemas/base/`），`entity_type` / `entity_type_tag` 两个选择器因此暂时降级为 `any`，生成器会打印警告；上游修好 `$ref` 后重新生成即可收紧。信号流图当时按 `outputs.<family>` 展开成控制边，`0448efdc` 已把该块拍平为 `aim_outputs`。
+>
+> 其余上游改动都属型号定义或随包内容，不进 `field_specs`：`car_controller` 静态属性新增 `steering_assist_multiplier`；`weapon_controller` 的静态 `aim_inputs` / `fire_inputs` 合并成一条 `control_inputs`（一条信号同时给出瞄准点与扳机位）；`gearbox` 的 `clutch_outputs` 与 `ratios` 只改描述（接合输出 1、`ratio 0` 是可选但断开动力通路的空挡）；`control_groups` 的 `crew_*_aim` / `crew_*_fire` 频道统一改名为 `crew_*_control`（含 `crew_any_control`；插件不硬编码这些频道名，候选仍由内容包定义驱动）；`sub_part` 示例块去掉旧的 `aim_outputs`。内置内容包另带 4 个新定义（`landmine` / `impact_test_warhead`（含延迟型）/ `basic_ai_gunner`）、2 个新零件（`landmine` / `impact_test_warhead`）与对应图标贴图，以及 HUD / MoLang 文档更新。
+
+> **上一版溯源 `048be977+worktree`（2026-11-25）**：快照当时 529 个文件 / 84 份 en_us schema / 19 materials / 29 connectors / **65** subsystems / 7 control_groups。coupler（锁扣）的安装级字段为 `definition`、`connector` 与可选 `state_outputs`，后者按整个装配体信号存储发布扣合状态；吸附/锁止与分离冲量参数仍在型号定义静态属性中。上游还新增 `track_wheel` 材质、空控制器集、重载旋转与平动 joint_driver 型号，并更新 launcher 静态 schema：发射修正角和最大角速度现属于 launcher，旧的 weapon_controller `fire_correction_angle_deg` 已移除。此前实现的 coupler 高级连接点约束、internal/共享端错误校验及 `fixed_rigid` 连接点仍有效；`4fcd56e6` 起的 `joint_driver`、`variant.controllers`、`gearbox.clutch_outputs`、`wheel` 的 `xr` 自由滚动轴、`camera_discovery_targets`、`interact_box.condition` MoLang 表达式、`sounds` 子块、`machine_max:light`、`loader_*`、`seat.interact_inputs` 与 7 个 control_groups 也保持不变。
 
 > **上一版溯源 `4fcd56e6`（2026-11-24）**：快照当时是 519 个文件 / 中英各 82 份 schema / 28 connectors / 62 subsystems，`sync-builtin --check` 与 `sync-schemas --check` 均零漂移。那一轮的上游改动：① 新增正式子系统 **`machine_max:joint_driver`**（动画关节执行器）：动态属性只有 `definition` + `connector`（指向同子零件的高级连接点），静态属性有 `rotation_order` 与 `axes`（X/Y/Z/XR/YR/ZR，各带 `max_force` / `max_speed`）；上游 `JointDriverSubsystemAttr.validate` 复用 `requireAdvancedConnector`，`subsystem_connector_not_advanced` 就是那一轮补的；② `variant` 新增 **`controllers`**（控制器集，缺省取 `model` 同名目录），`animations` 的语义同步改成「动画集」；③ `gearbox` 新增 **`clutch_outputs`**（离合踏板反馈，接合输出 0、断开输出 1，默认不发）；④ 型号定义侧另有 seat `view.third_person_pitch_bias`、motorbike_controller 的 `control_inputs` 默认值补 `crew_driver_regular` / `crew_commander_regular`，不进 `field_specs`；⑤ 工作树另带 12 个轮式连接点的 `xr` 自由滚动轴（下限高于上限表示绕 X 轴自由滚动）与 16 条 builtin lang 词条，一并纳入快照；HUD 文档、`documents/` 模板与 `huds/aui_weapon_live.json` 随上游更新。同步后上游把这些工作树改动与桑塔纳内容包提交为 `8e439492` / `a1ad9f7f` / `14f6ccfb` 等，`Machine-Max_Builtin` 的内容自 `4fcd56e6` 起与本快照的这一版一致。
 
@@ -196,9 +220,9 @@ src/doc/field_specs.generated.js（含 provenance）
 
 | 来源 | 数量 | 相对上游的差异 |
 |---|---|---|
-| **上游 builtin schema**（`docs/{zh_cn,en_us}/schemas/subsystem/`，权威） | **24** | —（dynamic 与 static 枚举一致） |
-| 插件 `SubsystemDispatchCodec` | **24** | 与上游一致；5 个 WIP 已按 D18 删除，D13 已补 `track_controller` / `track_drive`；`reactive_armor` 已是正式类型（22），`4fcd56e6` 新增 `joint_driver`（23），`38b90f8e` 新增 `coupler`（24）；`lighting` 已改名为 `light`（数量不变） |
-| Java `SubsystemKinds` 注册表 | 24（另有 scriptable / battery 两行注释） | 与上游 schema 一致；WIP 类型未注册，**不能作为类型清单依据** |
+| **上游 builtin schema**（`docs/{zh_cn,en_us}/schemas/subsystem/`，权威） | **26** | —（dynamic 与 static 枚举一致） |
+| 插件 `SubsystemDispatchCodec` | **26** | 与上游一致；5 个 WIP 已按 D18 删除，D13 已补 `track_controller` / `track_drive`；`reactive_armor` 已是正式类型（22），`4fcd56e6` 新增 `joint_driver`（23），`38b90f8e` 新增 `coupler`（24），`98d14ac4` 新增 `warhead` / `basic_ai`（26）；`lighting` 已改名为 `light`（数量不变） |
+| Java `SubsystemKinds` 注册表 | 26（另有 scriptable / battery 两行注释） | 与上游 schema 一致；WIP 类型未注册，**不能作为类型清单依据** |
 
 结论：
 
@@ -208,7 +232,7 @@ src/doc/field_specs.generated.js（含 provenance）
 
 顺带修掉的上游缺陷（`Machine-Max@9450a0f4`，已同步）：`motor_controller` 是 `motorbike_controller` 的错写——枚举中两种拼写并存，而 `if/then` 分支只用了错写那个且 `$ref` 指向 `motorbike_controller_*_attr.schema.json`，导致**正确的 `motorbike_controller` 匹配不到任何分支**（字段完全不校验）；此外 `subsystem_static_attr` 的枚举整体漏了 `motorbike_controller`。修复后 dynamic 与 static 枚举一致。
 
-> 当前溯源 `2829863a`（装弹机拆分与 FMOD 音效接线）：schema 快照 78 份、field_specs 的 `source_sha256` 为 `e4f78114…`。装弹机一侧见上面的结论；实例可编辑字段的增删共四项——`regen_ammo_rack.belt_definition`（交付规格，含 `pattern` 有序配弹、`length` 一份发数、可选的 `recharge` 自身回充）取代 `regen_loader.projectile_types` / `belt_label`，`ammo_loader` 与 `regen_ammo_rack` 各自多出 `ammo_discovery_inputs`（供弹服务频道），`launcher` 多出 `ammo_discovery_targets`（发射器发起的上游查询），`hit_box.overwrite.sounds` 改引用 `material_sound_override` 而多出 `fmod.bank`。型号静态属性里的 `sounds.fmod`（engine / motor / gearbox / car_controller / launcher / ammo_loader）与 `launcher.single_round_loading`（取代 `ammo_inputs`）不进 field_specs，因为 static attr 不是实例字段。`belt_definition` 的 `container_id` / `recharge` 对应 Java `AmmoBelt` 的两个 `optionalFieldOf` 无默认值字段，Codec 与 field_specs 都用 nullable（null = 省略）；`pattern` / `length` 是必填子块，导出闸门的完整性模式会拦下缺失。<br>> 更早的溯源 `52745d74`（承接 `50102727` 的全量内置包同步，共 20 个文件）：`fitting.schema.json` 移除顶层 `sounds` 块，履带命中音改由 `material` 与 `overwrite.sounds` 合并后取值；`52745d74` 把三处中英分歧收敛到代码真值——`material_attr.physics.rolling_friction` 的无量纲 C_rr 语义与默认 0.02 补齐到 en_us、`view_attr.yaw_limit` 英文默认由 180 改回 90、`wheel_driver_static_attr` 中文侧补上 top-level `additionalProperties: false` 与 `$schema` 路径层数，71 对 schema 除 locale 路径外已无语义差异；`commander_sight_dual_stb.discovery_inputs` 在 `c3d61f3a` 改为 `commander_sight`，车长镜只由车长座握手可见。这些都不改 part / connector / subsystem 实例的可编辑字段，`field_specs` 只随 `source_sha256`（71 个 en_us schema）变化——本次一并带上的 `view_attr.yaw_limit` 与 `wheel_driver` 严格性属静态属性 schema，同样不进 `field_specs`。`8fd4b519` 接着把 `sub_part.block_collision` 的枚举扩为 `true/false/ground/ground_hard`（中英两份 `sub_part_attr.schema.json`）；该字段属实例可编辑字段，`field_specs` 随之增加 `ground_hard`，`source_sha256` 为 `9fbab6ff2e61…`。上一版溯源 `5e791082` 让 `regen_loader_static_attr` 的 `feed`（非关键）与 `magazine`（唯一关键）成为必填字段块——送弹参数（`reload_time` / `reload_round_by_round` / `can_supply_multiple`）归 `feed`，存量与回充参数（`capacity` / `regen_per_minute` / `regen_round_by_round` / `energy_cost_per_round` / `regen_delay`）归 `magazine`，两块的 `durability_weight` 不变。更早的溯源 `002885fd` 首次为装弹机引入这两个模块对象，`06ba3627` 新增了投射物顶层 schema、`material_attr.physics.impact_min_speed`、铰链连接点与现代观瞄 HUD 组件。内容真值以 `source_sha256` 为准；`sync-schemas.js --check` 当前零漂移。
+> 另见溯源 `2829863a`（装弹机拆分与 FMOD 音效接线）：schema 快照 78 份、field_specs 的 `source_sha256` 为 `e4f78114…`。装弹机一侧见上面的结论；实例可编辑字段的增删共四项——`regen_ammo_rack.belt_definition`（交付规格，含 `pattern` 有序配弹、`length` 一份发数、可选的 `recharge` 自身回充）取代 `regen_loader.projectile_types` / `belt_label`，`ammo_loader` 与 `regen_ammo_rack` 各自多出 `ammo_discovery_inputs`（供弹服务频道），`launcher` 多出 `ammo_discovery_targets`（发射器发起的上游查询），`hit_box.overwrite.sounds` 改引用 `material_sound_override` 而多出 `fmod.bank`。型号静态属性里的 `sounds.fmod`（engine / motor / gearbox / car_controller / launcher / ammo_loader）与 `launcher.single_round_loading`（取代 `ammo_inputs`）不进 field_specs，因为 static attr 不是实例字段。`belt_definition` 的 `container_id` / `recharge` 对应 Java `AmmoBelt` 的两个 `optionalFieldOf` 无默认值字段，Codec 与 field_specs 都用 nullable（null = 省略）；`pattern` / `length` 是必填子块，导出闸门的完整性模式会拦下缺失。<br>> 更早的溯源 `52745d74`（承接 `50102727` 的全量内置包同步，共 20 个文件）：`fitting.schema.json` 移除顶层 `sounds` 块，履带命中音改由 `material` 与 `overwrite.sounds` 合并后取值；`52745d74` 把三处中英分歧收敛到代码真值——`material_attr.physics.rolling_friction` 的无量纲 C_rr 语义与默认 0.02 补齐到 en_us、`view_attr.yaw_limit` 英文默认由 180 改回 90、`wheel_driver_static_attr` 中文侧补上 top-level `additionalProperties: false` 与 `$schema` 路径层数，71 对 schema 除 locale 路径外已无语义差异；`commander_sight_dual_stb.discovery_inputs` 在 `c3d61f3a` 改为 `commander_sight`，车长镜只由车长座握手可见。这些都不改 part / connector / subsystem 实例的可编辑字段，`field_specs` 只随 `source_sha256`（71 个 en_us schema）变化——本次一并带上的 `view_attr.yaw_limit` 与 `wheel_driver` 严格性属静态属性 schema，同样不进 `field_specs`。`8fd4b519` 接着把 `sub_part.block_collision` 的枚举扩为 `true/false/ground/ground_hard`（中英两份 `sub_part_attr.schema.json`）；该字段属实例可编辑字段，`field_specs` 随之增加 `ground_hard`，`source_sha256` 为 `9fbab6ff2e61…`。上一版溯源 `5e791082` 让 `regen_loader_static_attr` 的 `feed`（非关键）与 `magazine`（唯一关键）成为必填字段块——送弹参数（`reload_time` / `reload_round_by_round` / `can_supply_multiple`）归 `feed`，存量与回充参数（`capacity` / `regen_per_minute` / `regen_round_by_round` / `energy_cost_per_round` / `regen_delay`）归 `magazine`，两块的 `durability_weight` 不变。更早的溯源 `002885fd` 首次为装弹机引入这两个模块对象，`06ba3627` 新增了投射物顶层 schema、`material_attr.physics.impact_min_speed`、铰链连接点与现代观瞄 HUD 组件。内容真值以 `source_sha256` 为准；`sync-schemas.js --check` 当前零漂移。
 
 **key 不是 schema 约束**：`variant_attr.schema.json` 的 `sub_parts` 只写了 `additionalProperties`，没有 `patternProperties`；它自己的 examples 还用短 key（`"turret_base"`）。因此「`sub_part.<ns>.<name>`」是**插件侧约定**（翻译键 + 面板/导出/l10n 共用），不是上游要求。严格的理由是可逆性（read → import 无损），不是合规性；迁移只是把插件自己的历史写法收敛到这套约定（§15）。
 
@@ -604,8 +628,8 @@ const { PROVENANCE, SPECS, CONTAINERS, SIDE_EFFECTS } = require('./field_specs.g
 
 PROVENANCE = {
   generator, generator_version, source_locale, source_root,
-  source_revision: '048be977+worktree',
-  source_files: 84, source_sha256, generated_from,
+  source_revision: '64451dcd',
+  source_files: 88, source_sha256, generated_from,
 };
 
 SPECS = {
@@ -617,7 +641,7 @@ SPECS = {
   connector:   { fields: {...}, required: ['locator', 'definition'] },
   subsystem: {
     'machine_max:basic': { fields: {...}, required: ['type', 'definition'], schema: '...' },
-    // …共 24 种
+    // …共 26 种
   },
 };
 
@@ -630,13 +654,13 @@ SIDE_EFFECTS = { 'sub_part.start_bone': 'migrate_sub_part_marker', ... };
 - `SPECS.<kind>.fields` 只含标量 / map / 数组字段；`CONTAINERS` 里的容器不生成规格，由 `doc/address` 处理。
 - 每个字段的 `required: true` 与 `SPECS.<kind>.required` 同时存在；后者只保留真实字段（容器字段由 `CONTAINERS` 表示）。上游本轮已把 `variant.required` 的 `models` 修正为 `model`，生成器不再需要别名归一化。
 - `SPECS.subsystem` 的 key 是完整 type id（`machine_max:engine`），不是短名；生成器从 `subsystem_dynamic_attr.schema.json` 的 `type.enum` + `if/then` 展开，并显式补齐无分支的 `machine_max:basic`。
-- `PROVENANCE.source_sha256` 是 84 个 en_us schema JSON 的路径 + 内容 hash；`--check` 同时比较生成文本，重复运行逐字节一致（不含时间戳）。
+- `PROVENANCE.source_sha256` 是 88 个 en_us schema JSON 的路径 + 内容 hash；`--check` 同时比较生成文本，重复运行逐字节一致（不含时间戳）。
 - 改 schema 或生成器后运行 `node scripts/gen-field-specs.js`；CI 用 `node scripts/gen-field-specs.js --check`。
 
 #### 5.2.2 类型清单与 `schema_codec_allowlist` 的职责
 
 - 普通 kind 的规格来自对应 schema；
-- `subsystem` 按 `typeId` 分组，**只生成上游 24 种**（由 `subsystem_dynamic_attr.schema.json` 的 `if/then` + 各类型 schema 展开）；
+- `subsystem` 按 `typeId` 分组，**只生成上游 26 种**（由 `subsystem_dynamic_attr.schema.json` 的 `if/then` + 各类型 schema 展开）；
 - **D18 已完成**：5 个 WIP 类型从 `SubsystemDispatchCodec` 与 `subsystem_types.js` 删除（22→17）；不做兼容层（不换算字段），这些 type 的实例在导入与导出时一律 `unknown_type`，读盘则整条原样保留（§15.3）；
 - **required 字段没有 nullable override**；只有上游 `Optional` 且无默认值的字段——`hit_box.overwrite` / `connector.overwrite` / `subsystem.allow_use_items`——在 `field_specs` 里标 `nullable: true`。`subsystem` 的 required 字段（`definition` / `power_output` / `connector` / 必填 `locator`）使用 `''` 占位，optional `locator` 使用 `.default('')`，都不标 nullable。
 
@@ -683,8 +707,8 @@ module.exports = {
 
 测试规则：
 
-1. **类型集合**：`SubsystemDispatchCodec` 的 key 集合 ∪ `missing_types` = schema 24 种 ∪ `extra_types`；`missing_types` / `extra_types` 均为空（D13 / D18 完成）。
-2. **字段集合**：对 24 种类型逐类型比较 schema `properties`（去掉 `type`）与 Codec record 字段；差异只能来自 `missing_fields` / `extra_fields`。`constraint_diffs` **不能**用来掩盖字段缺失——字段不存在时，配置它只会得到 `unknown_field`。
+1. **类型集合**：`SubsystemDispatchCodec` 的 key 集合 ∪ `missing_types` = schema 26 种 ∪ `extra_types`；`missing_types` / `extra_types` 均为空（D13 / D18 完成）。
+2. **字段集合**：对 26 种类型逐类型比较 schema `properties`（去掉 `type`）与 Codec record 字段；差异只能来自 `missing_fields` / `extra_fields`。`constraint_diffs` **不能**用来掩盖字段缺失——字段不存在时，配置它只会得到 `unknown_field`。
 3. **约束条目有效性**：每条 `constraint_diffs` / `decode_tolerance` 必须同时指向真实存在的 schema 字段与 Codec 字段；`missing_fields` 必须带 `owner`。D12 放行的 6 条真实缺口已全部补齐；当前仅保留 `part.type` 一条（插件只编辑 regular 零件，省略即 schema 默认值），其余留在 `missing_fields` 的条目视为**过期条目**，测试失败。D13 补齐后仍留在 `missing_types` 的条目、已删除类型仍留在 `extra_types` 的条目同样失败。
 4. **encode 合规**：对 `decode_tolerance` 的字段，构造「缺失输入」，断言 `encode(decode(x))` 要么满足 schema，要么被 `canExport` 阻断；不能出现「既不满足 schema、闸门又放行」。
 5. **`unknown_fields`** 是唯一允许的全局例外，不按字段登记；导出时由 Codec 剥离未知字段，`field_specs` 不把未知字段当错误。
@@ -1065,6 +1089,8 @@ Blockbench.on('mm_config_changed', function (e) {
 
 **避免双发**：`update_selection` 仍由 `runConfigEdit` 统一派发，事件订阅只做刷新/落盘，不重复派发。
 
+**合成事件标记**：这次派发只为触发原生 Validator，**选中项没有变**。`undo.js` 用 `_syntheticSelection` 在派发前后夹住并导出 `isSyntheticSelection()`；`App.vue.js` 的 `onSelectionChange` 命中时只刷新、不清 `subsystemSelection`——否则每改一个字段，子系统面板都会跳回子零件（`test/ops/ops.test.js` 有回归用例覆盖「派发期间为 true、之后复位」）。
+
 ### 7.3 不集中化的部分
 
 - **toast**：127 处保持原位（文案与上下文强相关，集中化需要 i18n）。约定：ops 不 toast，调用方按 `OpResult` 决定。
@@ -1133,9 +1159,9 @@ src/services/
 - ✅ vendored 快照全量替换：`src/builtin/builtin/machine_max/docs` 由 139 → 153 文件，与 `Machine-Max@a1460ce1` 逐文件 SHA256 一致；`--check` 零漂移
 - ✅ 本轮 schema 更新：`variant.required` 的 `models` → `model`、`connector.overwrite` 补 `impact_absorption_destroyed`（11→12）、`variant.textures` 对象分支补 `minProperties:1`、`part_definition_schema` 的 examples 同步
 - ✅ 7 个缺失 schema 到位（`track_controller` / `track_drive` 的 static+dynamic、`launcher` / `regen_loader` dynamic、`part_fabricating_recipe`）
-- ✅ `scripts/gen-field-specs.js`（codegen；按 §5.2 的类型模型生成 24 种，含 provenance；`--check` 可做漂移检查）
+- ✅ `scripts/gen-field-specs.js`（codegen；按 §5.2 的类型模型生成 26 种，含 provenance；`--check` 可做漂移检查）
 - ✅ `scripts/audit-stats.js`（数字审计；47 项基线，输出与 §2 一致）
-- ✅ `test/schema/field_specs.test.js`（生成物逐字节同步、24 种类型、关键字段、required map、容器/内部字段、副作用表、provenance 共 8 个测试）
+- ✅ `test/schema/field_specs.test.js`（生成物逐字节同步、26 种类型、关键字段、required map、容器/内部字段、副作用表、provenance 共 8 个测试）
 
 验收命令：
 
@@ -1259,7 +1285,7 @@ test/
 7. 投影剥离内部字段（注入 `element_markers` / `_uuid` / `_marker_uuid` 后不可见）；
 8. `"null"` 清洗（`definition:null` / `"null"` 归一化为 `''`，不出现字符串 `"null"`；required 字符串导出时允许 `""` 但被闸门拦）；
 9. 导出闸门：空 `hit_boxes` 拦截、`orphan_element` 放行、`invalid_enum` 拦截、空的 `belt_definition.pattern` 拦截；
-10. `schema` 漂移：manifest ↔ schema、dispatch map ⊇ schema 类型集合（当前 24 种）；`missing_types` / `missing_fields` / `extra_fields` / `constraint_diffs` / `decode_tolerance` 各自校验，过期条目失败；
+10. `schema` 漂移：manifest ↔ schema、dispatch map ⊇ schema 类型集合（当前 26 种）；`missing_types` / `missing_fields` / `extra_fields` / `constraint_diffs` / `decode_tolerance` 各自校验，过期条目失败；
 11. 严格 key：非规范 `import_sub_part` 返回 `invalid_format`；中文/空白 key、中文或大写 `partId` 同样 `invalid_format`；`loadConfig` 迁移后**子零件**旧 key 全部规范化（`default` → `main`；`.main` / `main.` / `chassis!` / 中文 / 超长 → `legacy_<n>`），marker 同步；
 12. 哨兵：只有 `local`/`global` 放行；`part`/`subpart`/`vehicle` 一律 `unresolved_config_ref`（不告警、不迁移）；
 13. **required 占位**：新建 basic / engine / wheel_driver / seat / transmission 后立即 `read_node → import_*`；`definition` / `power_output` / `connector` / `locator` 为 `''`，required map 为 `{}`，`reset_fields` 为空；旧数据传 `null` / `"null"` 在 `normalizeUnset` 后同样成功；

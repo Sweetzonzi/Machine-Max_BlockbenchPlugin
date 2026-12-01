@@ -206,6 +206,12 @@ Vue 面板监听 `mm_config_restored` 后重新 `loadConfigData()` + `markerVers
 原生问题清单靠 `update_selection`（`Validator.triggers` 包含该事件，5.0.7 的
 `dispatchEvent` 末尾会调 `Validator.validate(event_name)`）。
 
+> **`update_selection` 是合成事件，不是用户点选**：`runConfigEdit` 每次写完都要派发它才能让原生
+> Validator 重跑，但选中项并没有变。面板的 `onSelectionChange` 若把它当成真点选，就会清掉
+> 虚拟选择（例如正在编辑的子系统面板），表现是「每改一个字段面板就跳回子零件」。因此 `undo.js`
+> 在派发前后用 `_syntheticSelection` 夹住，并导出 `isSyntheticSelection()`；`App.vue.js` 命中该标
+> 记时只刷新、不清 `subsystemSelection`。撤销后的 `refreshAfterRestore` 走的仍是普通派发。
+
 两个设计取舍（与设计稿不同，见 §10）：
 
 - **就地覆盖而非整体替换**：面板与已打开的对话框都持有配置对象引用，整体替换会让它们继续

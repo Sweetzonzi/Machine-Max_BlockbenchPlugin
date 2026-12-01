@@ -3,7 +3,7 @@
 /**
  * 本文件由 scripts/gen-field-specs.js 自动生成，不要手工编辑。
  * 数据源：src/builtin/builtin/machine_max/docs/en_us/schemas
- * 上游快照：Machine-Max@048be977+worktree
+ * 上游快照：Machine-Max@64451dcd
  * 重新生成：node scripts/gen-field-specs.js
  * 漂移检查：node scripts/gen-field-specs.js --check
  */
@@ -12,9 +12,9 @@ const PROVENANCE = {
     "generator_version": 1,
     "source_locale": "en_us",
     "source_root": "src/builtin/builtin/machine_max/docs/en_us/schemas",
-    "source_revision": "048be977+worktree",
-    "source_files": 84,
-    "source_sha256": "6961f285ac4dd0f7fafd0ba890889a0af6efccccf6d4cdbb31c962f53240244b",
+    "source_revision": "64451dcd",
+    "source_files": 88,
+    "source_sha256": "9671a38a4ccc1b892012c071c50e74fc3dafad83f1780d46d421466b4afd7f84",
     "generated_from": "machine_max builtin JSON Schema"
 };
 
@@ -830,6 +830,188 @@ const SPECS = {
                 "definition"
             ],
             "schema": "subsystem/dynamic/basic_dynamic_attr.schema.json"
+        },
+        "machine_max:basic_ai": {
+            "fields": {
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "machine_max:basic_ai"
+                    ],
+                    "required": true,
+                    "sideEffect": "rebuild_type_fields"
+                },
+                "definition": {
+                    "type": "string",
+                    "required": true,
+                    "references": "resource"
+                },
+                "orient": {
+                    "type": "object",
+                    "properties": {
+                        "target_relations": {
+                            "type": "array",
+                            "items": {
+                                "oneOf": [
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "type": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "team"
+                                                ],
+                                                "required": true
+                                            },
+                                            "relation": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "friendly",
+                                                    "neutral",
+                                                    "hostile",
+                                                    "unknown"
+                                                ],
+                                                "required": true
+                                            },
+                                            "name": {
+                                                "type": "string",
+                                                "required": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "type": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "entity_type"
+                                                ],
+                                                "required": true
+                                            },
+                                            "relation": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "friendly",
+                                                    "neutral",
+                                                    "hostile",
+                                                    "unknown"
+                                                ],
+                                                "required": true
+                                            },
+                                            "id": {
+                                                "type": "string",
+                                                "references": "resource",
+                                                "required": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "type": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "entity_type_tag"
+                                                ],
+                                                "required": true
+                                            },
+                                            "relation": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "friendly",
+                                                    "neutral",
+                                                    "hostile",
+                                                    "unknown"
+                                                ],
+                                                "required": true
+                                            },
+                                            "id": {
+                                                "type": "string",
+                                                "references": "resource",
+                                                "required": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "type": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "any"
+                                                ],
+                                                "required": true
+                                            },
+                                            "relation": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "friendly",
+                                                    "neutral",
+                                                    "hostile",
+                                                    "unknown"
+                                                ],
+                                                "required": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "type": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "hostility"
+                                                ],
+                                                "required": true
+                                            },
+                                            "relation": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "friendly",
+                                                    "neutral",
+                                                    "hostile",
+                                                    "unknown"
+                                                ],
+                                                "required": true
+                                            },
+                                            "value": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "enemy",
+                                                    "neutral",
+                                                    "passive"
+                                                ],
+                                                "required": true
+                                            }
+                                        },
+                                        "additionalProperties": false
+                                    }
+                                ]
+                            }
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                "aim_outputs": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "required": [
+                "type",
+                "definition"
+            ],
+            "schema": "subsystem/dynamic/basic_ai_dynamic_attr.schema.json"
         },
         "machine_max:seat": {
             "fields": {
@@ -1861,6 +2043,28 @@ const SPECS = {
                 "definition"
             ],
             "schema": "subsystem/dynamic/reactive_armor_dynamic_attr.schema.json"
+        },
+        "machine_max:warhead": {
+            "fields": {
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "machine_max:warhead"
+                    ],
+                    "required": true,
+                    "sideEffect": "rebuild_type_fields"
+                },
+                "definition": {
+                    "type": "string",
+                    "required": true,
+                    "references": "resource"
+                }
+            },
+            "required": [
+                "type",
+                "definition"
+            ],
+            "schema": "subsystem/dynamic/warhead_dynamic_attr.schema.json"
         }
     }
 };

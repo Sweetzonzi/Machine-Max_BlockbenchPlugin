@@ -274,4 +274,29 @@ describe('doc/address 其它边界', () => {
         expect(result.ok).toBe(false);
         expect(result.errors[0].code).toBe('unknown_field');
     });
+
+    test('oneOf 按 type 判别字段选分支（basic_ai 目标关系规则）', () => {
+        const config = helpers.createConfig();
+        const sp = config.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
+        sp.subsystems['subsystem.machine_max.ai'] = {
+            type: 'machine_max:basic_ai',
+            definition: 'machine_max:basic_ai_gunner',
+            aim_outputs: {},
+            orient: {
+                target_relations: [
+                    { type: 'team', relation: 'friendly', name: 'blue' },
+                    { type: 'entity_type', relation: 'hostile', id: 'minecraft:player' },
+                ],
+            },
+        };
+        const base = ['parts', 'hull', 'variants', 'default', 'sub_parts',
+            'sub_part.machine_max.main', 'subsystems', 'subsystem.machine_max.ai',
+            'orient', 'target_relations'];
+        expect(doc.read(config, base.concat(['0', 'name']))).toMatchObject({ ok: true, value: 'blue' });
+        expect(doc.read(config, base.concat(['1', 'id'])))
+            .toMatchObject({ ok: true, value: 'minecraft:player' });
+        // 选错分支的参数字段仍是未知字段
+        expect(doc.read(config, base.concat(['1', 'name']))).toMatchObject({ ok: false });
+        expect(doc.read(config, base.concat(['0', 'id']))).toMatchObject({ ok: false });
+    });
 });

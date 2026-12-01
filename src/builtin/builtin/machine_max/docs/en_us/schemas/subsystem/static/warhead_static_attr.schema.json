@@ -1,0 +1,228 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://machine_max.io/schemas/subsystem/static/warhead_static_attr.json",
+  "title": "Part Warhead Static Attributes",
+  "description": "A part-integrated impact warhead: when a bound fuze face takes an effective impact, or a declared manual detonation channel delivers a signal, one detonation is latched and one world effect is executed at the detonation point, after which the part self-destructs. fuze and charge are two critical modules - a broken fuze is a dud (the charge is intact but nothing can trigger it), a broken charge is inert (the fuze is intact but there is nothing to detonate). The impact faces are declared per hit box by its module field; only hit boxes whose module is fuze can trigger. A trigger only latches; the actual detonation time is set by fuze.delay. While the countdown runs, a destroyed fuze detonates immediately and a destroyed charge cooks off.",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema reference path, used for editor intelligent suggestions and validation",
+      "default": "../../docs/en_us/schemas/subsystem/subsystem_static_attr.schema.json"
+    },
+    "type": {
+      "type": "string",
+      "const": "machine_max:warhead",
+      "description": "Subsystem type, must be 'machine_max:warhead'."
+    },
+    "basic_durability": {
+      "type": "number",
+      "minimum": 0,
+      "default": 20.0,
+      "description": "Subsystem basic durability, split between the two modules by their durability_weight. The whole warhead is destroyed as soon as either critical module reaches zero."
+    },
+    "pass_damage": {
+      "type": "boolean",
+      "default": true,
+      "description": "Whether to pass damage to the subsystem holder. When false, hits landing on the fuze face or the charge body are not forwarded to the part."
+    },
+    "limit_damage": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether to limit the damage transfer value to the subsystem's remaining durability."
+    },
+    "hidden": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether to hide the subsystem in HUD displays. Warheads normally use true; they do not show up in weapon readouts."
+    },
+    "fuze": {
+      "type": "object",
+      "properties": {
+        "durability_weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.3,
+          "description": "Weight of the fuze in the total durability. The charge weight shares basic_durability proportionally with it; the two need not add up to 1."
+        },
+        "min_impact_speed": {
+          "type": "number",
+          "minimum": 0,
+          "default": 4.0,
+          "description": "Approach speed threshold of the impact gate, in m/s. The effective gate is the larger of this value and the server-side collision_approach_epsilon (default 0.05 m/s, the physics noise floor). A 3 m free fall lands at about 7.7 m/s, which is a useful calibration point."
+        },
+        "trigger_load": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Pressure gate threshold, in multiples of the host's own weight; 0 disables the pressure gate. A wheel rolling over a mine usually has a normal contact speed of only 1-2 m/s, which never passes the impact gate - this gate covers that case. Mounted bombs should keep 0, otherwise being stepped on detonates them."
+        },
+        "delay": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "Detonation countdown after the trigger, in seconds; 0 detonates immediately. The countdown advances on main-thread game ticks, so its resolution is 50 ms - 0.03 behaves exactly like 0 and only changes the velocity extrapolation of the detonation point. While the countdown runs, a destroyed fuze detonates immediately and a destroyed charge cooks off. A detonation that crosses a tick boundary resolves as an air burst and no longer records the impact target."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Fuze module: trigger thresholds and the countdown after the trigger. The whole block is optional and defaults to a 4 m/s impact gate, a disabled pressure gate, no delay and weight 0.3."
+    },
+    "charge": {
+      "type": "object",
+      "properties": {
+        "durability_weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.7,
+          "description": "Weight of the charge in the total durability."
+        },
+        "warhead": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "World effect type, which decides the shape of the remaining fields in this object. The built-in implementation is 'machine_max:blast' (explosion); its parameter table is ExplosionParams and this schema does not copy that field list."
+            }
+          },
+          "required": ["type"],
+          "additionalProperties": true,
+          "description": "World effect executed on detonation. Fields dispatch on type, so adding incendiary or EMP effects only means registering another implementation - the shape of this object stays the same. For several warheads, define several warhead subsystems instead of a list here."
+        }
+      },
+      "required": ["warhead"],
+      "additionalProperties": false,
+      "description": "Charge module: the world effect executed on detonation. Required - a warhead without a charge has nothing to execute, so failing at decode time beats 'it detonated but nothing happened' in game."
+    },
+    "control_inputs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "Manual detonation channel list. Empty means no signal can detonate this warhead, and channel names must be spelled out - detonation is a one-way consumption, so one stray driving-control channel would blow the vehicle up on the throttle, and this block deliberately offers no wide-accept fallback (the opposite of the launcher, where an empty list accepts every channel). The value lane detonates on the first non-empty value and clears that sender's slot, making it a one-shot command; the event lane tries to detonate on every arrival. Both lanes require the sender to actually reach this subsystem through connector tables or a bus. An interact zone wired straight to this subsystem's name also detonates it, and does not consult this list."
+    },
+    "sounds": {
+      "type": "object",
+      "properties": {
+        "on_deactivate": {
+          "allOf": [
+            { "$ref": "../../base/sound_event.schema.json" }
+          ],
+          "description": "Sound played when the subsystem is deactivated.",
+          "default": {
+            "sound_id": "machine_max:empty_sound",
+            "range": 16
+          }
+        },
+        "on_destroyed": {
+          "allOf": [
+            { "$ref": "../../base/sound_event.schema.json" }
+          ],
+          "description": "Sound event played when the subsystem is destroyed.",
+          "default": {
+            "sound_id": "machine_max:empty_sound",
+            "range": 16
+          }
+        },
+        "on_activate": {
+          "allOf": [
+            { "$ref": "../../base/sound_event.schema.json" }
+          ],
+          "description": "Sound event played when the subsystem is activated.",
+          "default": {
+            "sound_id": "machine_max:empty_sound",
+            "range": 16
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Basic subsystem sound configuration."
+    }
+  },
+  "required": ["type", "charge"],
+  "additionalProperties": false,
+  "examples": [
+    {
+      "type": "machine_max:warhead",
+      "charge": {
+        "warhead": {
+          "type": "machine_max:blast",
+          "base_penetration": 35.0,
+          "base_damage": 60.0,
+          "base_impulse": 900.0,
+          "near_radius": 1.5,
+          "max_radius": 6.0
+        }
+      },
+      "description": "Minimal example - default fuze (4 m/s impact gate, pressure gate disabled) with a medium blast"
+    },
+    {
+      "type": "machine_max:warhead",
+      "basic_durability": 20.0,
+      "hidden": true,
+      "fuze": {
+        "durability_weight": 0.3,
+        "min_impact_speed": 4.0,
+        "trigger_load": 1.5
+      },
+      "charge": {
+        "durability_weight": 0.7,
+        "warhead": {
+          "type": "machine_max:blast",
+          "base_penetration": 35.0,
+          "base_damage": 60.0,
+          "base_impulse": 900.0,
+          "near_radius": 1.5,
+          "max_radius": 6.0,
+          "particles": ["machine_max:blast_medium"]
+        }
+      },
+      "description": "Landmine example - pressure gate at 1.5 times its own weight, so a vehicle rolling over it detonates while a player standing on it may not"
+    },
+    {
+      "type": "machine_max:warhead",
+      "basic_durability": 12.0,
+      "hidden": true,
+      "fuze": {
+        "durability_weight": 0.5,
+        "min_impact_speed": 8.0,
+        "trigger_load": 0
+      },
+      "charge": {
+        "durability_weight": 0.5,
+        "warhead": {
+          "type": "machine_max:blast",
+          "base_penetration": 120.0,
+          "base_damage": 240.0,
+          "base_impulse": 2400.0,
+          "near_radius": 2.5,
+          "max_radius": 12.0
+        }
+      },
+      "description": "Suicide vehicle warhead example - a more fragile fuze, a higher gate, and a charge taking half the durability"
+    },
+    {
+      "type": "machine_max:warhead",
+      "basic_durability": 16.0,
+      "hidden": true,
+      "fuze": {
+        "durability_weight": 0.3,
+        "min_impact_speed": 6.0,
+        "trigger_load": 0,
+        "delay": 0.15
+      },
+      "charge": {
+        "durability_weight": 0.7,
+        "warhead": {
+          "type": "machine_max:blast",
+          "base_penetration": 90.0,
+          "base_damage": 140.0,
+          "base_impulse": 1600.0,
+          "near_radius": 1.5,
+          "max_radius": 7.0
+        }
+      },
+      "control_inputs": ["detonate"],
+      "description": "Delayed and manual detonation example - detonates 0.15 s after the impact (the effect of burrowing into armour or soil), and also accepts manual ignition on the detonate channel"
+    }
+  ]
+}

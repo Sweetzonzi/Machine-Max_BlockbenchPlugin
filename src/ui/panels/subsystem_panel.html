@@ -263,6 +263,18 @@
                 :channel-hints="channelHintsFor(field.field)"
                 @change="onSignalTargetsChange(field.field, $event)" />
 
+            <!-- 有序规则表编辑器（rule_list）：判别值 / 公共列 / 每支参数由
+                 field_specs 的 oneOf 派生，作者不填 JSON（basic_ai 的目标关系表） -->
+            <mm-rule-list-editor v-else-if="field.editor === 'rule_list'"
+                :rules="getRuleList(field.field)"
+                :spec="ruleSpecFor(field.field)"
+                :configured="ruleListConfigured(field.field)"
+                :issue-base="ruleListIssueBase(field.field)"
+                :issue-list="issueList"
+                @change="onRuleListChange(field.field, $event)"
+                @enable="enableRuleList(field.field)"
+                @reset="resetRuleList(field.field)" />
+
             <!-- 文本输入 -->
             <input v-else-if="field.editor === 'text_input'" type="text" class="mm-input"
                 :value="config[field.field]"

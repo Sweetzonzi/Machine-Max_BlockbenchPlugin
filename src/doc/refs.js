@@ -222,6 +222,9 @@ var NON_SIGNAL_FIELDS = {
     interact_boxes: true,
     power_outputs: true,
     dismount_locators: true,
+    // basic_ai 的目标关系表：{ target_relations: [{relation, any, …}] } 的值也是
+    // 数组，但数组里是规则对象而不是目标名，按形状识别会误判成信号表。
+    orient: true,
     // 信号表本身不是「频道 → 目标数组」，但同名字段先排除，避免将来形状变化误判
     signal_translations: true,
 };
@@ -229,13 +232,19 @@ var NON_SIGNAL_FIELDS = {
 /**
  * 子系统 / 连接点 / 交互区的信号输出字段并不都叫 `signal_targets`：
  * 引擎是 `speed_outputs`、变速箱是 `gear_outputs`、分动箱是 `power_outputs`
- * （值不是数组，单独处理）。这里按形状识别：对象且每个值都是数组（空对象也算）。
+ * （值不是数组，单独处理）。这里按形状识别：对象且每个值都是字符串数组。
+ * 数组元素必须是字符串——只认「值也是数组」会把 `orient.target_relations`
+ * 这类规则表（数组里是对象）当成信号表，进而把规则对象报成悬空目标。
  */
 function isSignalMap(value) {
     if (!isObject(value)) return false;
     var entries = Object.keys(value);
     for (var i = 0; i < entries.length; i++) {
-        if (!Array.isArray(value[entries[i]])) return false;
+        var targets = value[entries[i]];
+        if (!Array.isArray(targets)) return false;
+        for (var j = 0; j < targets.length; j++) {
+            if (typeof targets[j] !== 'string') return false;
+        }
     }
     return true;
 }

@@ -1,5 +1,5 @@
 // 文件: src/codec/codecs/subsystem_codec.js
-// 用途: 24 种正式子系统类型的独立 codec + SubsystemDispatchCodec（按 type 字段路由）
+// 用途: 26 种正式子系统类型的独立 codec + SubsystemDispatchCodec（按 type 字段路由）
 // 所属模块: MachineMax Blockbench 插件
 //
 // 字段定义与 src/core/subsystem_types.js 中 dynamicFields 一一对应。
@@ -298,6 +298,18 @@ const ReactiveArmorCodec = Codec.record({
 });
 
 /**
+ * WarheadCodec — 零件弹头（上游 2026-12 新增）
+ * 字段: definition
+ *
+ * 安装级只有型号引用：引信阈值（min_impact_speed / trigger_load / delay）、
+ * 装药效果（charge.warhead）与手动起爆频道 control_inputs 都在型号定义的
+ * 静态属性里，装到碰撞箱上只决定"哪些面能起爆"（碰撞箱的 module = fuze）。
+ */
+const WarheadCodec = Codec.record({
+    definition: Codec.STRING.field(),
+});
+
+/**
  * AmmoRackCodec — 物品弹药架
  * 字段: definition（物品往返尚未实现，实例上没有别的字段）
  */
@@ -342,6 +354,21 @@ const TrackDriveCodec = Codec.record({
     force_outputs:  Codec.map(Codec.STRING, Codec.STRING.list()).default({}),
 });
 
+/**
+ * BasicAiCodec — 基础 AI（上游 2026-12 由无人炮手抽象）
+ * 字段: definition, aim_outputs, orient
+ *
+ * orient.target_relations 是有序目标关系表（先命中先决），aim_outputs 是平铺的
+ * 瞄准输出接线（频道 → 目标名，与 control_outputs 同构）。两者都是宿主 schema 里
+ * `additionalProperties: false` 的嵌套对象，逐字段结构由 field_specs 校验；
+ * Codec 只保证它们仍是对象，空表编码时省略。
+ */
+const BasicAiCodec = Codec.record({
+    definition:  Codec.STRING.field(),
+    orient:      Codec.map(Codec.STRING, Codec.ANY).default({}),
+    aim_outputs: Codec.map(Codec.STRING, Codec.STRING.list()).default({}),
+});
+
 // ==================== Dispatch Codec ====================
 
 /** 类型判别值 → 子 codec。严格与加载两个实例共用这一张表。 */
@@ -370,6 +397,8 @@ const SUBSYSTEM_CODECS = {
     'machine_max:track_controller':     TrackControllerCodec,
     'machine_max:track_drive':          TrackDriveCodec,
     'machine_max:reactive_armor':       ReactiveArmorCodec,
+    'machine_max:warhead':              WarheadCodec,
+    'machine_max:basic_ai':             BasicAiCodec,
 };
 
 /**
@@ -425,5 +454,7 @@ if (typeof module !== 'undefined' && module.exports) {
         TrackControllerCodec,
         TrackDriveCodec,
         ReactiveArmorCodec,
+        WarheadCodec,
+        BasicAiCodec,
     };
 }

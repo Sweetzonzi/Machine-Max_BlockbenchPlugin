@@ -79,7 +79,7 @@ Checks if the part has a subsystem with the specified name.
 **Syntax**: `local.has_subsystem(subsystem_name)`
 
 **Parameters**:
-- `subsystem_name` (string): Subsystem name
+- `subsystem_name` (string): subsystem instance key, written as the full name key `subsystem.<namespace>.<name>` (for example `subsystem.machine_max.engine`); the bare `engine` resolves to no instance
 
 **Return Value**: Returns 1.0 if the subsystem exists, otherwise 0.0
 
@@ -96,7 +96,7 @@ Gets the current durability of the specified subsystem.
 **Syntax**: `local.subsystem_durability(subsystem_name)`
 
 **Parameters**:
-- `subsystem_name` (string): Subsystem name
+- `subsystem_name` (string): subsystem instance key, written as the full name key `subsystem.<namespace>.<name>` (for example `subsystem.machine_max.engine`); the bare `engine` resolves to no instance
 
 **Return Value**: Subsystem durability, returns 0.0 if the subsystem doesn't exist
 
@@ -107,7 +107,7 @@ Gets the maximum durability of the specified subsystem.
 **Syntax**: `local.subsystem_max_durability(subsystem_name)`
 
 **Parameters**:
-- `subsystem_name` (string): Subsystem name
+- `subsystem_name` (string): subsystem instance key, written as the full name key `subsystem.<namespace>.<name>` (for example `subsystem.machine_max.engine`); the bare `engine` resolves to no instance
 
 **Return Value**: Subsystem maximum durability, returns 0.0 if the subsystem doesn't exist
 
@@ -118,7 +118,7 @@ Checks if the specified subsystem is active.
 **Syntax**: `local.subsystem_active(subsystem_name)`
 
 **Parameters**:
-- `subsystem_name` (string): Subsystem name
+- `subsystem_name` (string): subsystem instance key, written as the full name key `subsystem.<namespace>.<name>` (for example `subsystem.machine_max.engine`); the bare `engine` resolves to no instance
 
 **Return Value**: Returns 1.0 if the subsystem is active, otherwise 0.0
 
@@ -129,7 +129,7 @@ Checks if the specified subsystem is destroyed.
 **Syntax**: `local.subsystem_destroyed(subsystem_name)`
 
 **Parameters**:
-- `subsystem_name` (string): Subsystem name
+- `subsystem_name` (string): subsystem instance key, written as the full name key `subsystem.<namespace>.<name>` (for example `subsystem.machine_max.engine`); the bare `engine` resolves to no instance
 
 **Return Value**: Returns 1.0 if the subsystem is destroyed, otherwise 0.0
 
@@ -152,6 +152,67 @@ Maximum durability of the part.
 Whether the part has been destroyed.
 
 **Type**: Read-only double value (1.0=destroyed, 0.0=normal)
+
+### local.subsystem_value(subsystemName, field)
+
+Reads a presentation value published by a subsystem instance.
+
+**Syntax**: `local.subsystem_value(subsystem_name, field)`
+
+**Parameters**:
+- `subsystem_name` (string): subsystem instance key, written as the full name key `subsystem.<namespace>.<name>` (for example `subsystem.machine_max.engine`); the bare `engine` resolves to no instance
+- `field` (string): field name, see the table below
+
+A missing instance, an unknown field, or a value this side cannot read yet all evaluate to `0.0` without an error or a log line. Use `local.has_subsystem_value` to tell "the value is 0" apart from "there is no reading". The lookup covers this part and all of its sub-parts, never other parts.
+
+| Subsystem type | Field | Value and conditions |
+| --- | --- | --- |
+| `car_controller`, `motorbike_controller` | `steering` | Smoothed driving steering in `[-1, 1]`, positive is right; centres itself with no driving input or when the controller is disabled |
+| `car_controller`, `motorbike_controller` | `throttle` | Pedal opening `[0, 1]`; zero with no driving input or when the controller is disabled. Does not carry the reversing direction |
+| `car_controller`, `motorbike_controller` | `brake` | Smoothed service brake `[0, 1]`; decays per the existing controller behaviour after leaving the seat, zero when disabled. Separate from the handbrake |
+| `car_controller`, `motorbike_controller` | `speed` | Body forward speed in blocks per second, positive forward and negative in reverse; same source and sign as the `vehicle_speed` channel, keeps decaying to a stop after leaving the seat |
+| `engine`, `motor` | `rpm` | This side's speed converted to revolutions per minute, absolute (overrun and reverse are both positive); keeps coasting after the machine stops |
+| `engine`, `motor` | `load` | Throttle opening actually applied to this power source this step, `[0, 1]`; `0` while fuel is cut, in a shift window, or when disabled |
+| `gearbox` | `gear` | Gear position: negative for reverse (`-1` is the reverse nearest neutral), `0` for neutral, positive for forward gears. Not the index of `ratios`; a model whose `ratios` contain no `0` has no neutral position |
+| `gearbox` | `clutch` | Clutch engagement: `1` engaged, `0` disengaged. Shift windows and automatic shifts also read `0`; same source and direction as the value sent by `clutch_outputs` |
+| `coupler` | `coupled` | Latch state: `1` latched, `0` not latched |
+| `seat` | `occupied` | Seat occupancy: `1` taken, `0` empty. Reads the occupancy both sides share, not the server-only passenger reference |
+| `launcher` | `ready` | `1` when the next round can be fired right now (enabled, not destroyed, not swapping a whole belt, and either chambered or a recharging belt has rounds), otherwise `0` |
+| `warhead` | `armed` | Fuze latch: `1` triggered (counting down or already due), `0` not triggered yet |
+| `warhead` | `fuse` | Ticks left until detonation (non-negative); with no countdown it has **no reading** and `local.has_subsystem_value` is `0` |
+| `regen_ammo_rack` | `ammo` | Rounds left on the rack. Reads the authoritative synced stock, excluding local prediction |
+| `regen_ammo_rack` | `regen_progress` | Completion of the current regeneration, `[0, 1]`: the batch while refilling, the single round while regenerating, `0` when nothing is regenerating. Stock level is `ammo` |
+
+The launcher's swapping state is not in the vocabulary: it reads the belt content that changes every tick and is therefore only readable on the business thread.
+
+```molang
+// Tachometer needle: the reading already is rev/min
+local.subsystem_value('subsystem.machine_max.engine', 'rpm') / 8000 * 225
+
+// Speedometer needle: blocks per second to km/h, then onto the dial range
+math.abs(local.subsystem_value('subsystem.machine_max.car_controller', 'speed')) * 3.6 / 240 * 210
+
+// Fuze countdown: enlarge the marker in the last second
+local.has_subsystem_value('subsystem.machine_max.warhead', 'fuse')
+  && local.subsystem_value('subsystem.machine_max.warhead', 'fuse') < 20 ? 1.5 : 1.0
+```
+
+### local.has_subsystem_value(subsystemName, field)
+
+Whether this side has a usable reading for the field right now, independent of whether the value is zero.
+
+**Syntax**: `local.has_subsystem_value(subsystem_name, field)`
+
+**Parameters**: same as `local.subsystem_value`
+
+A centred steering wheel, a released throttle, an unlatched coupler and an empty seat are all legitimate zero readings, and it still returns `1.0`. A misspelled field, a missing instance, or an ability that genuinely has no reading at this moment (a warhead that has not started counting down, for example) returns `0.0`.
+
+```molang
+// Use the reading (even when it happens to be 0) when there is one, otherwise fall back
+local.has_subsystem_value('subsystem.machine_max.gearbox', 'clutch')
+  ? 1.0 - local.subsystem_value('subsystem.machine_max.gearbox', 'clutch')
+  : 0.0
+```
 
 ## Practical Usage Examples
 
@@ -182,13 +243,13 @@ Control warning lights in HUD using subsystem status:
 
 ```molang
 // Engine subsystem status check
-local.has_subsystem('engine') && local.subsystem_active('engine') ? 1.0 : 0.0
+local.has_subsystem('subsystem.machine_max.engine') && local.subsystem_active('subsystem.machine_max.engine') ? 1.0 : 0.0
 
-// Low fuel warning for fuel subsystem
-local.has_subsystem('fuel_tank') && local.subsystem_durability('fuel_tank') < 10.0 ? 1.0 : 0.0
+// Low fuel warning for fuel subsystem (fuel_tank is an illustrative type name; write an instance key that exists in this variant)
+local.has_subsystem('subsystem.machine_max.fuel_tank') && local.subsystem_durability('subsystem.machine_max.fuel_tank') < 10.0 ? 1.0 : 0.0
 
 // Engine overheating warning
-local.has_subsystem('engine') && local.subsystem_destroyed('engine') ? 1.0 : 0.0
+local.has_subsystem('subsystem.machine_max.engine') && local.subsystem_destroyed('subsystem.machine_max.engine') ? 1.0 : 0.0
 ```
 
 ### 3. Conditional Animation Control
@@ -198,16 +259,16 @@ Control part animations based on subsystem status:
 {
   "engine_cover": {
     "rotation": [
-      "local.has_subsystem('engine') ? 45.0 : 0.0", 
+      "local.has_subsystem('subsystem.machine_max.engine') ? 45.0 : 0.0", 
       0, 
       0
     ]
   },
   "warning_light": {
     "scale": [
-      "local.subsystem_destroyed('engine') ? 1.5 : 1.0", 
-      "local.subsystem_destroyed('engine') ? 1.5 : 1.0", 
-      "local.subsystem_destroyed('engine') ? 1.5 : 1.0"
+      "local.subsystem_destroyed('subsystem.machine_max.engine') ? 1.5 : 1.0", 
+      "local.subsystem_destroyed('subsystem.machine_max.engine') ? 1.5 : 1.0", 
+      "local.subsystem_destroyed('subsystem.machine_max.engine') ? 1.5 : 1.0"
     ]
   }
 }

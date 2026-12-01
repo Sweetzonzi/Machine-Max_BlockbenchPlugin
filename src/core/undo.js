@@ -187,6 +187,21 @@ function reconcileUiState(config, uiState) {
 }
 
 /**
+ * 合成选择事件的标记。
+ *
+ * `runConfigEdit` 写完要派发一次 `update_selection` 才能让原生 Validator
+ * （`update_triggers` 含该事件）重跑，但那次派发**不代表用户改了选中项**。
+ * 面板据此避免清掉虚拟选择（例如正在编辑的子系统面板），否则每改一个字段
+ * 面板都会跳回子零件。派发是同步的，用布尔量在前后夹住即可。
+ */
+var _syntheticSelection = false;
+
+/** 当前是否处在「合成 update_selection」派发期间（供 UI 的选中变化处理器判断） */
+function isSyntheticSelection() {
+    return _syntheticSelection;
+}
+
+/**
  * 配置被恢复后统一刷新三处显示：
  *  1. Outliner 图标（由 element_markers 重算，Vue 2 观测不到 element_markers 的直接赋值）
  *  2. Vue 面板（mm_config_restored → loadConfigData + 重算）
@@ -563,10 +578,14 @@ function runConfigEdit(label, mutate, options) {
     }
 
     if (!discarded && typeof Blockbench !== 'undefined' && typeof Blockbench.dispatchEvent === 'function') {
+        // 合成事件：只为触发原生 Validator，选中项并没有变（面板靠 isSyntheticSelection 识别）
+        _syntheticSelection = true;
         try {
             Blockbench.dispatchEvent('update_selection');
         } catch (e) {
             log.debug('runConfigEdit: 派发 update_selection 失败', e && e.message);
+        } finally {
+            _syntheticSelection = false;
         }
     }
     if (!discarded) _emitConfigChanged(opts, text);
@@ -637,6 +656,7 @@ if (typeof module !== 'undefined' && module.exports) {
         wrapMethodMap,
         refreshAfterRestore,
         isEditInProgress,
+        isSyntheticSelection,
         getUndo,
         // 供测试使用
         _internals: {

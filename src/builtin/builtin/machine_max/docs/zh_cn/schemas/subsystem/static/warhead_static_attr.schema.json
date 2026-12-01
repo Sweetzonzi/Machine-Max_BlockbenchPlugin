@@ -1,0 +1,228 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://machine_max.io/schemas/subsystem/static/warhead_static_attr.json",
+  "title": "零件弹头静态属性",
+  "description": "零件内置碰炸弹头：绑定的引信面被有效撞击、或收到声明过的手动起爆信号时，锁存一次起爆，在起爆点执行一次世界效果，然后零件自毁。fuze 与 charge 是两个关键模块——打坏引信是哑弹（装药完好但不再触发），打坏装药是失效（引信完好但没东西可炸）。两个模块的命中面由零件命中箱的 module 字段声明，只有 module 为 fuze 的命中箱能触发。触发只是锁存，真正起爆时间由 fuze.delay 决定；倒计时期间引信被毁则立即起爆，装药被毁则转为殉爆。",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "JSON Schema引用路径，用于编辑器智能提示和验证",
+      "default": "../../docs/zh_cn/schemas/subsystem/subsystem_static_attr.schema.json"
+    },
+    "type": {
+      "type": "string",
+      "const": "machine_max:warhead",
+      "description": "子系统类型，必须为'machine_max:warhead'。"
+    },
+    "basic_durability": {
+      "type": "number",
+      "minimum": 0,
+      "default": 20.0,
+      "description": "子系统基础耐久度，按两个模块的 durability_weight 分摊。任一关键模块归零即整个弹头摧毁。"
+    },
+    "pass_damage": {
+      "type": "boolean",
+      "default": true,
+      "description": "是否传递伤害至子系统持有者。为false时打到引信面或装药体的命中不再把金额传给零件。"
+    },
+    "limit_damage": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否限制伤害传递值至子系统剩余耐久度。"
+    },
+    "hidden": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否隐藏子系统在HUD等处的显示。弹头通常取true，它不出现在武器读数里。"
+    },
+    "fuze": {
+      "type": "object",
+      "properties": {
+        "durability_weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.3,
+          "description": "引信在总耐久里的权重。与装药的权重按比例分摊 basic_durability，两者不必相加为 1。"
+        },
+        "min_impact_speed": {
+          "type": "number",
+          "minimum": 0,
+          "default": 4.0,
+          "description": "撞击门所需的接近速度门槛，单位 m/s。实际门槛取它与服务端 collision_approach_epsilon（默认 0.05 m/s，物理噪声地板）的较大者。3 m 自由落体的落地速度约 7.7 m/s，可据此标定。"
+        },
+        "trigger_load": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "压力门门槛，单位是宿主自身重量的倍数；0 表示关闭压力门。车轮碾过地雷时接触点法向速度往往只有 1–2 m/s，撞击门压不响，这一档补的就是该场景。挂载炸弹应保持 0，否则被人踩到就炸。"
+        },
+        "delay": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "触发之后的起爆倒计时，单位秒；0 表示触发即炸。倒计时按主线程游戏 tick 推进，分辨率 50 ms——写 0.03 与写 0 行为相同，差别只落在起爆点的速度外推上。倒计时期间引信被毁立即起爆，装药被毁转为殉爆；跨 tick 起爆按空爆结算，不再记录撞击目标。"
+        }
+      },
+      "additionalProperties": false,
+      "description": "引信模块：触发门槛与触发后的倒计时。整块可省略，缺省取撞击门 4 m/s、压力门关闭、无延时、权重 0.3。"
+    },
+    "charge": {
+      "type": "object",
+      "properties": {
+        "durability_weight": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0.7,
+          "description": "装药在总耐久里的权重。"
+        },
+        "warhead": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "世界效果类型，决定这个对象其余字段的形状。当前内置实现为 'machine_max:blast'（爆炸），其参数表见 ExplosionParams，本 schema 不复制那份字段清单。"
+            }
+          },
+          "required": ["type"],
+          "additionalProperties": true,
+          "description": "引爆时执行的世界效果。字段带 type 分派，将来加燃烧、电磁等效果只是往效果注册表加一个实现，本对象的形状不变。多弹头就写多个弹头子系统，不在这里放列表。"
+        }
+      },
+      "required": ["warhead"],
+      "additionalProperties": false,
+      "description": "装药模块：引爆时执行的世界效果。必填——没有装药的弹头没有任何可执行的效果，让它在解码期就失败比进游戏后“炸了但什么都不发生”好。"
+    },
+    "control_inputs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "手动起爆频道表。缺省为空表示不接受任何信号起爆，必须把频道名写出来才会响应——弹头起爆是单向消耗，误接一条行驶控制频道就会让车一踩油门自爆，所以这里不给宽接收的退路（与发射器空表即接受任意频道相反）。值车道收到第一条非空值即起爆并清空该来源的槽位（一次性指令）；事件车道每次到达都尝试起爆。两条车道都要求发送方能按连接点表或总线把信号送到本子系统。交互区直连本子系统名同样能起爆，且不看这张表。"
+    },
+    "sounds": {
+      "type": "object",
+      "properties": {
+        "on_deactivate": {
+          "allOf": [
+            { "$ref": "../../base/sound_event.schema.json" }
+          ],
+          "description": "子系统失活时的音效。",
+          "default": {
+            "sound_id": "machine_max:empty_sound",
+            "range": 16
+          }
+        },
+        "on_destroyed": {
+          "allOf": [
+            { "$ref": "../../base/sound_event.schema.json" }
+          ],
+          "description": "子系统被摧毁时的音效事件。",
+          "default": {
+            "sound_id": "machine_max:empty_sound",
+            "range": 16
+          }
+        },
+        "on_activate": {
+          "allOf": [
+            { "$ref": "../../base/sound_event.schema.json" }
+          ],
+          "description": "子系统被激活时的音效事件。",
+          "default": {
+            "sound_id": "machine_max:empty_sound",
+            "range": 16
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "子系统基本音效配置。"
+    }
+  },
+  "required": ["type", "charge"],
+  "additionalProperties": false,
+  "examples": [
+    {
+      "type": "machine_max:warhead",
+      "charge": {
+        "warhead": {
+          "type": "machine_max:blast",
+          "base_penetration": 35.0,
+          "base_damage": 60.0,
+          "base_impulse": 900.0,
+          "near_radius": 1.5,
+          "max_radius": 6.0
+        }
+      },
+      "description": "最简示例 - 缺省引信（4 m/s 撞击门、压力门关闭）配一份中等爆炸"
+    },
+    {
+      "type": "machine_max:warhead",
+      "basic_durability": 20.0,
+      "hidden": true,
+      "fuze": {
+        "durability_weight": 0.3,
+        "min_impact_speed": 4.0,
+        "trigger_load": 1.5
+      },
+      "charge": {
+        "durability_weight": 0.7,
+        "warhead": {
+          "type": "machine_max:blast",
+          "base_penetration": 35.0,
+          "base_damage": 60.0,
+          "base_impulse": 900.0,
+          "near_radius": 1.5,
+          "max_radius": 6.0,
+          "particles": ["machine_max:blast_medium"]
+        }
+      },
+      "description": "地雷示例 - 压力门取 1.5 倍自重，车压过去会炸、人站上去不一定炸"
+    },
+    {
+      "type": "machine_max:warhead",
+      "basic_durability": 12.0,
+      "hidden": true,
+      "fuze": {
+        "durability_weight": 0.5,
+        "min_impact_speed": 8.0,
+        "trigger_load": 0
+      },
+      "charge": {
+        "durability_weight": 0.5,
+        "warhead": {
+          "type": "machine_max:blast",
+          "base_penetration": 120.0,
+          "base_damage": 240.0,
+          "base_impulse": 2400.0,
+          "near_radius": 2.5,
+          "max_radius": 12.0
+        }
+      },
+      "description": "自杀车战斗部示例 - 引信更脆、门槛更高，装药占一半耐久"
+    },
+    {
+      "type": "machine_max:warhead",
+      "basic_durability": 16.0,
+      "hidden": true,
+      "fuze": {
+        "durability_weight": 0.3,
+        "min_impact_speed": 6.0,
+        "trigger_load": 0,
+        "delay": 0.15
+      },
+      "charge": {
+        "durability_weight": 0.7,
+        "warhead": {
+          "type": "machine_max:blast",
+          "base_penetration": 90.0,
+          "base_damage": 140.0,
+          "base_impulse": 1600.0,
+          "near_radius": 1.5,
+          "max_radius": 7.0
+        }
+      },
+      "control_inputs": ["detonate"],
+      "description": "延期起爆 + 手动起爆示例 - 撞击后 0.15 秒才炸（钻入装甲或土层的效果），同时接受 detonate 频道上的手动点火"
+    }
+  ]
+}

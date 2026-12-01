@@ -121,7 +121,45 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //   048be977+worktree — coupler 增加可选 state_outputs；launcher 静态 schema 增加
 //              fire_correction_max_angle / fire_correction_max_angular_velocity，并从
 //              weapon_controller 静态 schema 移除旧 fire_correction_angle_deg。
-const UPSTREAM_REVISION = '048be977+worktree';
+//   98d14ac4 — 新增两个正式子系统类型（en_us schema 84 → 88 份）：
+//              1) machine_max:warhead（零件弹头）：动态属性只有 definition；引信阈值
+//                 （fuze.min_impact_speed / trigger_load / delay）、装药效果
+//                 （charge.warhead）与手动起爆频道 control_inputs 都在静态属性里，
+//                 碰撞箱用 module=fuze / charge 指定引信面与装药体；
+//              2) machine_max:basic_ai（无人炮手抽象）：动态属性 definition +
+//                 orient.target_relations（有序目标关系表）+ outputs（按信号族分组，
+//                 当前只有 aim：频道 → 目标名）；observe / decide 在静态属性里；
+//              3) 其余改动都不进 field_specs：car_controller 静态属性新增
+//                 steering_assist_multiplier，weapon_controller 的静态
+//                 aim_inputs / fire_inputs 合并为 control_inputs，gearbox 的
+//                 clutch_outputs 与 ratios 只改描述（接合输出 1，ratio 0 为空挡），
+//                 control_groups 的 crew_*_aim / crew_*_fire 频道统一改名为
+//                 crew_*_control，sub_part 示例块去掉旧的 aim_outputs；
+//              4) builtin 内容包另带 4 个新定义（landmine / impact_test_warhead 及其
+//                 延迟型、basic_ai_gunner）与 2 个新零件（landmine / impact_test_warhead）
+//                 及贴图、HUD / MoLang 文档更新，属随包内容。
+//              5) 上游 basic_ai_dynamic_attr.schema.json 有两处 $ref 笔误
+//                 （../base/resource_location.schema.json，实际在 schemas/base/），
+//                 生成器对「目标文件不存在」的 $ref 降级为 any 并在 stderr 汇总警告，
+//                 不再中断生成；上游修好后重新运行即可收紧 entity_type* 的校验。
+//   0448efdc — basic_ai 输出接线拍平：`outputs.aim`（三层嵌套，按信号族分组）改成
+//              一级 `aim_outputs`（频道 → 目标名列表），与其它子系统的 control_outputs /
+//              rotation_outputs 同构。动态属性因此是 definition + orient + aim_outputs，
+//              `outputs` 不再出现在安装侧。上游文档记录将来的驾驶族 / 常规输入族分别用
+//              move_outputs / regular_outputs，不新增嵌套层级；内容侧 mute_steel 的
+//              mute_7_hull 与桑塔纳踏板动画、Pack_Template 的 schema 副本同批更新，
+//              都不进 field_specs。basic_ai schema 的两处 $ref 笔误仍在。
+//   64451dcd — basic_ai 的目标关系规则压平为 `type + relation + 参数`：
+//              `orient.target_relations` 的每一项不再包一层选择器对象，而是由
+//              `type`（team / entity_type / entity_type_tag / any / hostility）判别、
+//              `relation` 给出关系、该类型的参数写在同一层（team→name，entity_*→id，
+//              hostility→value，any 无参数）。schema 用五支 oneOf + definitions
+//              表达，`entity_type` / `entity_type_tag` 的 $ref 同时改为
+//              `../../base/resource_location.schema.json`（上一版的笔误已修），
+//              因此两份选择器恢复为资源位置校验。每支都带 required 与
+//              additionalProperties:false，所以「未知 type / 缺参数 / 参数叠加」
+//              三类错误在插件的 oneOf 校验里就能拦下（上游解码仍是最终判定）。
+const UPSTREAM_REVISION = '64451dcd';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;
@@ -212,13 +250,19 @@ class SchemaStore {
     constructor(root) {
         this.root = root;
         this.cache = new Map();
+        /** 解析不到的 $ref 目标（上游 schema 的笔误），生成时降级成 any 并汇总提示 */
+        this.missingRefs = new Map();
     }
 
     /** 读取绝对路径对应的 JSON，缓存解析结果 */
     load(file) {
         const abs = path.resolve(file);
         if (!this.cache.has(abs)) {
-            if (!fs.existsSync(abs)) throw new Error('schema 文件不存在: ' + abs);
+            if (!fs.existsSync(abs)) {
+                const err = new Error('schema 文件不存在: ' + abs);
+                err.code = 'ENOREF';
+                throw err;
+            }
             this.cache.set(abs, readJson(abs));
         }
         return this.cache.get(abs);
@@ -273,7 +317,18 @@ function convert(schema, ctx) {
 
     if (schema.$ref) {
         if (ctx.depth >= MAX_REF_DEPTH) return { type: 'any', recursive: true };
-        const ref = ctx.store.resolve(schema.$ref, ctx.fromFile);
+        let ref;
+        try {
+            ref = ctx.store.resolve(schema.$ref, ctx.fromFile);
+        } catch (e) {
+            // 上游 schema 的 $ref 笔误（目标文件不存在）：不阻塞整个生成，
+            // 该字段降级为 any 并记进 missingRefs，由 main() 汇总提示。
+            if (e && e.code === 'ENOREF') {
+                ctx.store.missingRefs.set(schema.$ref + ' @ ' + ctx.fromFile, true);
+                return { type: 'any' };
+            }
+            throw e;
+        }
         if (ctx.stack.has(ref.key)) return { type: 'any', recursive: true };
         const next = {
             store: ctx.store,
@@ -312,12 +367,25 @@ function convert(schema, ctx) {
     }
 
     if (schema.oneOf) {
-        return {
-            oneOf: schema.oneOf.map((part) => convert(part, {
-                ...ctx,
-                depth: ctx.depth + 1,
-            })),
-        };
+        // 分支只写 required（没有自己的 type / properties）时，oneOf 表达的是
+        // 「下列键至少出现一个」——字段规格模型表达不了这层语义，按 oneOf 展开只会
+        // 得到一串 any。此时继续走下面的 object 分支：properties / enum /
+        // additionalProperties 仍能校验，选择器互斥性留在上游加载期判定。
+        // （上游 basic_ai 的 orient.target_relations 就是这种形状。）
+        const branchesOnlyRequired = schema.oneOf.every((part) => part
+            && !part.$ref && !part.type && !part.properties && !part.items
+            && Array.isArray(part.required));
+        const canKeepObjectShape = branchesOnlyRequired
+            && (schema.type === 'object' || schema.type === undefined)
+            && schema.properties;
+        if (!canKeepObjectShape) {
+            return {
+                oneOf: schema.oneOf.map((part) => convert(part, {
+                    ...ctx,
+                    depth: ctx.depth + 1,
+                })),
+            };
+        }
     }
 
     if (schema.const !== undefined) {
@@ -572,6 +640,7 @@ function buildManifest(source) {
         connector: buildKind(store, path.join('part', 'subpart', 'connector', 'connector_attr.schema.json'), 'connector'),
         subsystem: buildSubsystems(store),
     };
+    LAST_MISSING_REFS = Array.from(store.missingRefs.keys()).sort();
     return {
         PROVENANCE: collectProvenance(store),
         SPECS: specs,
@@ -579,6 +648,9 @@ function buildManifest(source) {
         SIDE_EFFECTS,
     };
 }
+
+/** 最近一次 buildManifest 遇到的不存在 $ref（上游 schema 笔误，降级成 any 记录在这里） */
+let LAST_MISSING_REFS = [];
 
 function render(manifest) {
     const header = [
@@ -614,7 +686,9 @@ function main() {
         console.error('schema 目录不存在: ' + opts.source);
         process.exit(2);
     }
-    const rendered = render(buildManifest(opts.source));
+    const manifest = buildManifest(opts.source);
+    warnMissingRefs();
+    const rendered = render(manifest);
 
     if (opts.stdout) {
         process.stdout.write(rendered);
@@ -634,12 +708,19 @@ function main() {
 
     fs.mkdirSync(path.dirname(OUTPUT), { recursive: true });
     fs.writeFileSync(OUTPUT, rendered, 'utf8');
-    const manifest = buildManifest(opts.source);
     const subsystemCount = Object.keys(manifest.SPECS.subsystem).length;
     console.log('已生成 ' + OUTPUT_REL);
     console.log('schema 文件: ' + manifest.PROVENANCE.source_files +
         ' · subsystem 类型: ' + subsystemCount +
         ' · sha256: ' + manifest.PROVENANCE.source_sha256.slice(0, 12));
+}
+
+/** 汇总提示生成过程中被降级的 $ref（上游 schema 笔误；不阻塞构建） */
+function warnMissingRefs() {
+    if (!LAST_MISSING_REFS.length) return;
+    console.warn('⚠ ' + LAST_MISSING_REFS.length + ' 处 $ref 目标不存在，相关字段已降级为 any：');
+    LAST_MISSING_REFS.forEach((entry) => console.warn('  - ' + entry));
+    console.warn('  这是上游 vendored schema 的问题，修好后重新生成即可收紧校验。');
 }
 
 try {

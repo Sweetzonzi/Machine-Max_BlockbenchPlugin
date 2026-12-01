@@ -8,14 +8,18 @@
  *
  * 支持编辑器类型：definition_selector, locator_selector, locator_list, connector_selector,
  * enum_selector, power_target, power_outputs_map, signal_targets,
- * text_input, json_textarea, control_group_selector,
+ * text_input, json_textarea, rule_list, control_group_selector,
  * channel_list, belt_definition_editor.
  */
 var ssTypes = require('../core/subsystem_types.js');
 var {
     SIGNAL_CHANNEL_HINTS, AMMO_SERVICE_CHANNEL_HINTS, CAMERA_DISCOVERY_CHANNEL_HINTS,
 } = require('../core/constants.js');
+var fieldSpecs = require('../doc/field_specs.js');
+var ruleSpec = require('../doc/rule_spec.js');
+var ruleEdit = require('../lib/rule_edit.js');
 var { createLogger } = require('../utils/logger.js');
+var { showToast } = require('../utils/notify.js');
 var fieldIssues = require('./components/field_issues.js');
 
 var log = createLogger('SubsystemPanel');
@@ -499,6 +503,61 @@ var MM_SUBSYSTEM_PANEL_OPTIONS = {
             this.setBeltDefinition(field, { recharge: recharge });
         },
 
+        // ─── 有序规则表编辑器（rule_list） ──────────────────────────────
+        /**
+         * 字段 spec 里的规则表描述（判别列 / 公共列 / 每支参数）。
+         *
+         * 结构来自 field_specs 的 oneOf，不在注册表里手写：上游改判别值或参数时
+         * 只需重新生成 field_specs，面板自动跟上。按「类型 + 字段」缓存，避免一次
+         * 渲染里被模板取四次就重复推导四遍。
+         *
+         * @param {string} field
+         * @returns {Object} doc/rule_spec.js 的描述，识别失败返回 {ok:false}
+         */
+        ruleSpecFor: function (field) {
+            var cacheKey = this.typeId + '|' + field;
+            if (!this._ruleSpecCache) this._ruleSpecCache = {};
+            if (this._ruleSpecCache[cacheKey]) return this._ruleSpecCache[cacheKey];
+            var fieldSpec = fieldSpecs.getFieldSpec('subsystem', field, this.typeId);
+            var desc = ruleSpec.fromFieldSpec(fieldSpec);
+            this._ruleSpecCache[cacheKey] = desc;
+            return desc;
+        },
+        /** 规则数组所在的字段/键：通常是字段内的 target_relations，字段本身是数组时 key 为 null */
+        _ruleRulesKey: function (field) {
+            var desc = this.ruleSpecFor(field);
+            return desc && desc.ok ? desc.rulesKey : null;
+        },
+        /** 读规则数组（容错：形状不对当空表） */
+        getRuleList: function (field) {
+            return ruleEdit.readContainerRules(this.config[field], this._ruleRulesKey(field));
+        },
+        /** 字段里是否真的存在规则数组（区分「未配置」与「空表」，两者语义相反） */
+        ruleListConfigured: function (field) {
+            return ruleEdit.isContainerConfigured(this.config[field], this._ruleRulesKey(field));
+        },
+        /** 行级校验的路径前缀（field 或 field.rulesKey） */
+        ruleListIssueBase: function (field) {
+            var key = this._ruleRulesKey(field);
+            return key === null ? field : field + '.' + key;
+        },
+        /**
+         * 写回规则表：保留容器里已有的其它键，不静默丢作者的数据；
+         * 未知键的清理交给校验提示，不在这里悄悄删。
+         */
+        onRuleListChange: function (field, rules) {
+            this.onFieldChange(field, ruleEdit.writeContainerRules(this.config[field], this._ruleRulesKey(field), rules));
+        },
+        /** 「启用规则表」：写入一条默认规则，避免落成空表把旧行为变成「不选目标」 */
+        enableRuleList: function (field) {
+            var rules = [ruleEdit.defaultRule(this.ruleSpecFor(field))];
+            this.onFieldChange(field, ruleEdit.writeContainerRules(this.config[field], this._ruleRulesKey(field), rules));
+        },
+        /** 「恢复为未配置」：写成 {}（与省略该字段同义的旧行为） */
+        resetRuleList: function (field) {
+            this.onFieldChange(field, {});
+        },
+
         // ─── JSON 编辑框（json_textarea） ────────────────────────────────
         formatJsonValue: function (field) {
             var val = this.config[field];
@@ -518,8 +577,9 @@ var MM_SUBSYSTEM_PANEL_OPTIONS = {
             try {
                 var parsed = JSON.parse(text);
                 this.onFieldChange(field, parsed);
-            } catch (_e) {
-                // JSON 解析失败，暂不报错，允许用户继续编辑
+            } catch (err) {
+                // 解析失败不写配置，但要给出反馈：否则作者会以为已经保存
+                showToast('JSON 解析失败，未写入：' + (err && err.message ? err.message : field), 'error');
             }
         },
     },

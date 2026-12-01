@@ -207,6 +207,21 @@ var SUBSYSTEM_TYPES = [
             { field: 'definition', label: '型号定义', editor: 'definition_selector', required: true,  defaultValue: '' },
         ],
     },
+    {
+        id: 'machine_max:warhead',
+        displayName: '弹头',
+        category: 'utility',
+        // 引信阈值（min_impact_speed / trigger_load / delay）、装药效果与手动起爆频道
+        // 都在型号定义的静态属性里，安装级只有型号。碰撞箱按 module 指定哪些面是引信：
+        // 只有 module = fuze 的面能触发，装药是 charge，两块都是关键模块。
+        modules: [
+            { name: 'fuze',   label: '引信', critical: true,  optional: true },
+            { name: 'charge', label: '装药', critical: true,  optional: false },
+        ],
+        dynamicFields: [
+            { field: 'definition', label: '型号定义', editor: 'definition_selector', required: true,  defaultValue: '' },
+        ],
+    },
     // ===== experimental 分类 =====
     {
         id: 'machine_max:camera',
@@ -302,6 +317,24 @@ var SUBSYSTEM_TYPES = [
             { field: 'ammo_discovery_targets', label: '上游弹药架查询', editor: 'signal_targets', required: false, defaultValue: {} },
             { field: 'loader_discovery_targets', label: '装填人员查询', editor: 'signal_targets', required: false, defaultValue: {} },
             { field: 'loader_time_multipliers', label: '装填岗位时间倍率', editor: 'channel_number_map', required: false, defaultValue: {} },
+        ],
+    },
+    {
+        id: 'machine_max:basic_ai',
+        displayName: '基础 AI',
+        category: 'experimental',
+        // 无人炮手在 2026-12 抽成 basic_ai：安装级除型号外是平铺的瞄准输出表
+        // （aim_outputs，与 control_outputs / rotation_outputs 同构）和有序目标关系表
+        // （orient.target_relations，先命中先决；每条规则由 type 判别 + relation + 该类
+        // 型参数，如 {type:'team', relation:'friendly', name:'blue'}）。输出表与其它
+        // 子系统共用信号频道编辑器；目标关系表用规则表编辑器（rule_list）写入——
+        // 判别值 / 公共列 / 每支参数与枚举都由 field_specs 的 oneOf 派生，作者不填 JSON。
+        // 上游记录驾驶族 / 常规输入族将来加为 move_outputs / regular_outputs，不新增
+        // 嵌套层级；搜索/交战距离在型号静态属性里。
+        dynamicFields: [
+            { field: 'definition',  label: '型号定义',  editor: 'definition_selector', required: true,  defaultValue: '' },
+            { field: 'aim_outputs', label: '瞄准输出',  editor: 'signal_targets',      required: false, defaultValue: {} },
+            { field: 'orient',      label: '目标关系表', editor: 'rule_list',           required: false, defaultValue: {} },
         ],
     },
 ];
@@ -536,6 +569,7 @@ var EDITOR_LABELS = {
     enum_selector: '枚举下拉菜单',
     text_input: '文本输入框',
     json_textarea: 'JSON 编辑框',
+    rule_list: '有序规则表编辑器',
     channel_list: '服务频道列表编辑器',
     channel_number_map: '频道数值映射编辑器',
     belt_definition_editor: '交付规格编辑器',

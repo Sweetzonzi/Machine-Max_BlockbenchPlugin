@@ -27,9 +27,9 @@ function walk(dir) {
 }
 
 describe('builtin 内容包同步', () => {
-    test('65 个子系统定义，含 coupler / joint_driver 变体与履带类型', () => {
+    test('69 个子系统定义，含 warhead / basic_ai / coupler / joint_driver 与履带类型', () => {
         const files = walk(SUB);
-        expect(files).toHaveLength(65);
+        expect(files).toHaveLength(69);
         expect(fs.existsSync(path.join(SUB, 'track_controller', 'track_controller_standard.json')))
             .toBe(true);
         expect(fs.existsSync(path.join(SUB, 'track_drive', 'track_drive_heavy.json')))
@@ -42,6 +42,10 @@ describe('builtin 内容包同步', () => {
             .toBe(true);
         expect(fs.existsSync(path.join(SUB, 'coupler', 'door_latch.json')))
             .toBe(true);
+        // 上游 2026-12：零件弹头与基础 AI（无人炮手抽象）
+        expect(fs.existsSync(path.join(SUB, 'warhead', 'landmine.json'))).toBe(true);
+        expect(fs.existsSync(path.join(SUB, 'warhead', 'impact_test_warhead.json'))).toBe(true);
+        expect(fs.existsSync(path.join(SUB, 'basic_ai', 'basic_ai_gunner.json'))).toBe(true);
         expect(fs.existsSync(path.join(SUB, 'reactive_armor', 'reactive_armor_brick.json')))
             .toBe(true);
     });

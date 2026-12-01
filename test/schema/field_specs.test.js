@@ -17,8 +17,8 @@ describe('field_specs.generated.js', () => {
         expect(actual).toBe(expected);
     });
 
-    test('覆盖上游 24 种 subsystem 类型', () => {
-        expect(Object.keys(generated.SPECS.subsystem).length).toBe(24);
+    test('覆盖上游 26 种 subsystem 类型', () => {
+        expect(Object.keys(generated.SPECS.subsystem).length).toBe(26);
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:reactive_armor');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:track_controller');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:track_drive');
@@ -27,6 +27,8 @@ describe('field_specs.generated.js', () => {
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:ammo_loader');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:joint_driver');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:coupler');
+        expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:warhead');
+        expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:basic_ai');
         expect(Object.keys(generated.SPECS.subsystem)).not.toContain('machine_max:regen_loader');
     });
 
@@ -70,6 +72,38 @@ describe('field_specs.generated.js', () => {
         expect(coupler.fields.connector.references).toBe('connector');
         expect(coupler.fields.state_outputs.additionalProperties.items.type).toBe('string');
         expect(coupler.schema).toBe('subsystem/dynamic/coupler_dynamic_attr.schema.json');
+
+        // 上游 warhead / basic_ai（2026-12）：安装级只有型号引用与嵌套结构
+        const warhead = generated.SPECS.subsystem['machine_max:warhead'];
+        expect(warhead.required).toEqual(['type', 'definition']);
+        expect(warhead.fields.definition.references).toBe('resource');
+        expect(warhead.schema).toBe('subsystem/dynamic/warhead_dynamic_attr.schema.json');
+
+        const basicAi = generated.SPECS.subsystem['machine_max:basic_ai'];
+        expect(basicAi.required).toEqual(['type', 'definition']);
+        // 0448efdc：输出接线拍平成一级 aim_outputs（与 control_outputs 同构）
+        expect(basicAi.fields.aim_outputs.additionalProperties.items.type).toBe('string');
+        expect(basicAi.fields.outputs).toBeUndefined();
+        // 64451dcd：目标关系规则压平为 type + relation + 参数，schema 用五支 oneOf 表达；
+        // 每支都带 additionalProperties:false，所以「恰好一组参数」由 oneOf 自身保证。
+        const rule = basicAi.fields.orient.properties.target_relations.items;
+        expect(rule.oneOf).toHaveLength(5);
+        const byType = {};
+        for (const branch of rule.oneOf) {
+            expect(branch.type).toBe('object');
+            expect(branch.additionalProperties).toBe(false);
+            byType[branch.properties.type.enum[0]] = branch;
+        }
+        expect(Object.keys(byType)).toEqual(['team', 'entity_type', 'entity_type_tag', 'any', 'hostility']);
+        expect(byType.team.properties.relation.enum).toEqual(['friendly', 'neutral', 'hostile', 'unknown']);
+        expect(byType.team.properties.name.required).toBe(true);
+        expect(byType.team.properties.id).toBeUndefined();
+        // 上一版的两处 $ref 笔误已修，entity_type / entity_type_tag 恢复资源位置校验
+        expect(byType.entity_type.properties.id.references).toBe('resource');
+        expect(byType.entity_type_tag.properties.id.references).toBe('resource');
+        expect(byType.any.properties.id).toBeUndefined();
+        expect(byType.hostility.properties.value.enum).toEqual(['enemy', 'neutral', 'passive']);
+        expect(basicAi.schema).toBe('subsystem/dynamic/basic_ai_dynamic_attr.schema.json');
     });
 
     test('overwrite 结构与 nullable 按 schema / 上游 Optional', () => {
@@ -128,9 +162,9 @@ describe('field_specs.generated.js', () => {
             .toBe('rebuild_type_fields');
     });
 
-    test('provenance 记录 84 个 schema 与源 hash', () => {
+    test('provenance 记录 88 个 schema 与源 hash', () => {
         expect(generated.PROVENANCE.source_revision).toBe(UPSTREAM_REVISION);
-        expect(generated.PROVENANCE.source_files).toBe(84);
+        expect(generated.PROVENANCE.source_files).toBe(88);
         expect(generated.PROVENANCE.source_sha256).toMatch(/^[0-9a-f]{64}$/);
         expect(generated.PROVENANCE.source_root)
             .toBe('src/builtin/builtin/machine_max/docs/en_us/schemas');
