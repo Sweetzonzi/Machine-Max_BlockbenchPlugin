@@ -137,7 +137,7 @@ P2 之后两个面板不再直接写配置；P3 之后计算属性也不写配�
 
 ### 2.4 校验现状
 
-`services/validate.js → collectIssues(config)` 是业务规则的唯一实现（`mode/validation_check.js` 与面板调的也是它）：**26 个 error 产生点 / 9 个 warning 产生点**（P2 新增 `dangling_signal_target`，P3 为字段级问题补 `path.field`，P4 从 `mode/validation.js` 下沉到 `services/validate.js`，随后补 `material_required` / `material_ref_missing`；模块化子系统的碰撞箱 `module` 补 `hit_box_module_unknown` / `hit_box_module_without_subsystem`；装弹机拆分后补 `subsystem_type_unknown`；读盘宽容解码之后，`零件 / 变体 / 子零件` 不是对象时各补一条可定位的问题；上游 `8e9a5263` 后补 `interact_box_condition_legacy_enum`；上游 `e48a275c` 引入 `camera_discovery_targets` 后补三条视点发现类 warning；上游 `4fcd56e6` 起补 `subsystem_connector_not_advanced`——轮/履带/炮塔/关节驱动/锁扣只能绑 Advanced 连接点，Simple 会让上游解码拒绝整份零件定义；上游 `01224841` 起锁扣另补两条独占约束 `subsystem_connector_internal`（绑 internal 连接点）与 `subsystem_connector_shared`（同子零件内两个锁扣抢同一端点）），warning 共 9 个 code：`orphan_element`（分布在 `hit_box` / `connector` / `interact_box` 三个分支）、两个模块名问题、`interact_box_as_signal_target`、旧门控枚举提醒，`viewpoint_discovery_default_channel` / `viewpoint_discovery_not_viewpoint` / `viewpoint_discovery_channel_undeclared`，以及工程级缩放的 `variant_scale_ignored`（变体自带倍率与 `config.scale` 不同，导出以工程值为准；error 侧另有 `project_scale_invalid`）。
+`services/validate.js → collectIssues(config)` 是业务规则的唯一实现（`mode/validation_check.js` 与面板调的也是它）：**26 个 error 产生点 / 13 个 warning 产生点**（P2 新增 `dangling_signal_target`，P3 为字段级问题补 `path.field`，P4 从 `mode/validation.js` 下沉到 `services/validate.js`，随后补 `material_required` / `material_ref_missing`；模块化子系统的碰撞箱 `module` 补 `hit_box_module_unknown` / `hit_box_module_without_subsystem`；装弹机拆分后补 `subsystem_type_unknown`；读盘宽容解码之后，`零件 / 变体 / 子零件` 不是对象时各补一条可定位的问题；上游 `8e9a5263` 后补 `interact_box_condition_legacy_enum`；上游 `e48a275c` 引入 `camera_discovery_targets` 后补三条视点发现类 warning；上游 `4fcd56e6` 起补 `subsystem_connector_not_advanced`——轮/履带/炮塔/关节驱动/锁扣只能绑 Advanced 连接点，Simple 会让上游解码拒绝整份零件定义；上游 `01224841` 起锁扣另补两条独占约束 `subsystem_connector_internal`（绑 internal 连接点）与 `subsystem_connector_shared`（同子零件内两个锁扣抢同一端点）；上游 `4fecc6f7` 起补 `basic_ai_orient_legacy`——目标关系表已搬到型号静态属性，安装级残留值不再导出），warning 共 10 个 code：`orphan_element`（分布在 `hit_box` / `connector` / `interact_box` 三个分支）、两个模块名问题、`interact_box_as_signal_target`、旧门控枚举提醒，`viewpoint_discovery_default_channel` / `viewpoint_discovery_not_viewpoint` / `viewpoint_discovery_channel_undeclared`，工程级缩放的 `variant_scale_ignored`（变体自带倍率与 `config.scale` 不同，导出以工程值为准；error 侧另有 `project_scale_invalid`），以及 `basic_ai_orient_legacy`（上游把 basic_ai 的目标关系表搬到型号静态属性，安装级旧值不再导出）。
 
 业务规则之外还有一层 schema 值与 key 校验（`doc/validate.js` 的 `validateTree`）。两层由 `services/issues.js` 的 `collectAllIssues` 合并成同一份清单，面板徽章、Blockbench 原生校验、导出闸门看到的是同一个结果（§4.3）。
 
@@ -182,26 +182,28 @@ src/doc/field_specs.generated.js（含 provenance）
 
 ### 3.2 快照状态与类型真值
 
-**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **549** 个文件；来源标记为 **`9ff7d59c`**（88 份 en_us schema；内置 19 materials / 29 connectors / **69** subsystems / 7 control_groups；`sync-schemas --check`、`sync-builtin --check` 与 `gen-field-specs --check` 零漂移）。
+**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **549** 个文件；来源标记为 **`4fecc6f7`**（88 份 en_us schema；内置 19 materials / 29 connectors / **69** subsystems / 7 control_groups；`sync-schemas --check`、`sync-builtin --check` 与 `gen-field-specs --check` 零漂移）。相对上一版快照（`9ff7d59c`）只变了中英各两份 `basic_ai` schema。
 
 `9ff7d59c` 给实例可编辑字段加了两项：
 
 - **`variant.scale`**（`type: number`、`exclusiveMinimum: 0`、默认 1）：无量纲等比倍率，小于 1 缩小、大于 1 放大。该字段**不进 `VariantCodec`**（登记在 `schema_codec_allowlist` 的 `missing_fields`）：工程里只有 `config.scale` 一个有效倍率，导出时由 `generators/part_generator.js` 写到导出副本的每个变体上，导入时由 `services/import_plan.assessImportScales` 先统一目标（见 §6.5）。`field_specs` 仍按 schema 校验导入数据里的该字段——`exclusiveMinimum` 由生成器与 `doc/validate` 的 `validateRange` 按开区间执行。
 - **`light.follow_animation`**（`type: boolean`、默认 false，可选）：缺省时光源挂在定位器的绑定姿态上、只随刚体运动；true 时按画出来的那一帧骨骼采样，体积光贴住会动的灯具本体。`LightCodec` 用 `Codec.BOOL.default(false)`，`subsystem_types.js` 的 `dynamicFields` 用 `boolean_toggle` 编辑器，面板是勾选框；等于默认值时导出省略，读回同一个有效值。
 
-`64451dcd` 把 basic_ai 的目标关系规则压平为 **`type + relation + 参数`**：`orient.target_relations` 的每一项不再包一层选择器对象——`type` 判别（`team` / `entity_type` / `entity_type_tag` / `any` / `hostility`）、`relation` 给出关系、该类型的参数写在同一层（`team`→`name`，`entity_type` / `entity_type_tag`→`id`，`hostility`→`value`，`any` 无参数）。schema 用五支 `oneOf` + `definitions` 表达，每支都带 `required` 与 `additionalProperties: false`，因此「恰好一组参数」由 schema 自身保证：上一版「一个/多个选择器只在加载期报错」的限制不存在了。同一提交把 `entity_type*` 的 `$ref` 笔误改成 `../../base/resource_location.schema.json`，两个选择器恢复资源位置校验，生成器不再打印降级警告。`aim_outputs` 的平铺结构（`0448efdc`）不变。插件侧另给 `doc/address` 加了 oneOf 的判别分支选择，`read` 能按规则的 `type` 找到 `name` / `id` / `value`。
+**`4fecc6f7` 把 basic_ai 的目标关系表搬到型号定义的静态属性**：安装级动态属性只剩 `definition` + `aim_outputs`，`orient.target_relations` 归型号的静态属性（上游把 `TargetRelationRule` 挪进 `static_attr` 包，实例侧只留运行期的 `target_relations_override` 存档，不进零件 JSON）。插件侧因此：
 
-**`orient` 由规则表编辑器写入（`editor: 'rule_list'`，不再有 JSON 输入）**：`doc/rule_spec.js` 把 `orient` 的 spec 归一成「判别列 + 公共列 + 每支参数」，`lib/rule_edit.js` 负责数组操作，面板只渲染下拉/文本框：
+- 注册表 / `BasicAiCodec` / `field_specs` 去掉安装级的 `orient`，面板不再有目标关系表编辑器；
+- 旧工程里残留的 `orient` 由宽松解码原样留在内部树与工程文件里（不静默删作者数据），但 `BasicAiCodec.encode` 不写它——上游 `RecordCodecBuilder` 同样忽略这个未知键，规则不会再生效；
+- `collectIssues` 对存在该键的 `basic_ai` 报 warning `basic_ai_orient_legacy`（路径 `subsystem.orient`），提示把 `target_relations` 抄进型号定义的 `orient` 块；导出**不阻断**（数据没坏，只是语义搬了家）；
+- 随字段一起删掉安装侧规则表编辑器（`doc/rule_spec.js` / `lib/rule_edit.js` / `ui/components/RuleListEditor.vue.js` / `RULE_UI_VOCABULARY` / `RULE_RELATION_COLORS` / `rule_list` 模板分支与样式）：没有字段再用它，留着只是死代码；
+- `doc/address` 的「按 `type` 判别选 oneOf 分支」随之删除（实例字段里已没有带判别字段的 oneOf），`textures: string | object` 的对象分支选择保留。
 
-- 判别列 = 该支里 `enum` 只有一个取值的属性（现在是 `type`）；公共列 = 各支属性名与形状的交集（现在是 `relation`）；其余为每支自己的参数（`name` / `id` / `value`）。
-- 控件由 spec 节点形状决定：有 `enum` → 下拉；`references: 'resource'` → 资源位置输入框；其余 → 文本框。上游新增判别值时重新生成 `field_specs` 即可，中文词表（`constants.js` 的 `RULE_UI_VOCABULARY`）没跟上只会回落显示原值。
-- **切 `type` 时整行重建**，只保留该支的合法键（切到 `any` 会丢掉 `name`），从结构上排除「参数叠加」。
-- 行序即优先级，面板给 ↑↓ 与序号；`target_relations: []`（不锁定任何目标）与 `orient` 缺失或 `{}`（沿用旧行为）语义相反，两种状态分开显示，并提供「启用 / 恢复为未配置」。
-- 写回保留 `orient` 里的其它键（未知键交给校验提示，不静默删）；每次交互一条 `ops.setField` 撤销记录。
+**校验口径**：旧的 `orient` 不是 schema 字段，`validateTree` 不会把它当未知字段报错（`validateValues` 只遍历 spec 里的字段，`additionalProperties: false` 只在已知字段的嵌套对象内生效），所以它既不拦导出、也不会自动消失；作者要迁走规则只有「抄进型号定义」一条路，warning 是唯一提示。
 
-**校验口径（别指望编辑期全拦）**：「未知 `type`」「参数叠加」在写入期就拦（`setField` → `validateWrite`，`completeness: false`）；「缺参数 / 空参数」只在导出闸门（`completeness: true`）拦——`oneOf` 逐支试配，所有支都失败时报规则下标上的 `type_mismatch`，所以面板能标红但拿不到逐参数原因。`minLength` / `pattern` 不进 `field_specs`（生成器只保留 `type` / `enum` / `references` / `required`），因此 `id` 的大小写、`entity_type_tag` 误写 `#` 前缀这类**格式错误目前没有闸门**（与 `definition` 等 `references: 'resource'` 字段同病），属已知缺口。
+**`64451dcd` 的规则拍平仍然有效，只是搬到了静态属性**：`orient.target_relations` 的每一项是 `type + relation + 参数`——`type` 判别（`team` / `entity_type` / `entity_type_tag` / `any` / `hostility`）、`relation` 给出关系、该类型的参数写在同一层（`team`→`name`，`entity_type` / `entity_type_tag`→`id`，`hostility`→`value`，`any` 无参数）。schema 用五支 `oneOf` + `definitions` 表达，每支都带 `required` 与 `additionalProperties: false`。**这些规则现在写在内容包的型号定义里，Blockbench 侧只读不写**（型号定义的查看走「查看定义」对话框与 MCP `read_def`）。
 
-> **上一版溯源 `0448efdc`（2026-12-01）**：`0448efdc` 只改 basic_ai 的安装侧输出接线：把 `98d14ac4` 引入的三层 `outputs.aim` 拍平成一级 **`aim_outputs`**（频道 → 目标名列表），与其它子系统的 `control_outputs` / `rotation_outputs` 同构。插件侧因此把该字段改回 `editor: 'signal_targets'`，`refs` / 信号流图 / 面板标红都回到与其它 `*_outputs` 相同的链路；`orient` 是唯一的嵌套块，继续用 JSON 编辑框。上游记录将来的驾驶族 / 常规输入族用 `move_outputs` / `regular_outputs`，不新增嵌套层级。同批提交里的桑塔纳踏板动画、Mute_Steel 的 `mute_7_hull`、Pack_Template 的 schema 副本都在内置包之外，不影响快照。
+> **上一版溯源 `64451dcd`（2026-12-02）**：这一版把规则表做成安装级字段，插件为此加了 `editor: 'rule_list'` 的面板编辑器——`doc/rule_spec.js` 从 `field_specs` 的 `oneOf` 派生「判别列 / 公共列 / 每支参数」，`lib/rule_edit.js` 负责数组操作（切 `type` 时整行重建，从结构上排除参数叠加），`ui/components/RuleListEditor.vue.js` 只渲染与 emit；`RULE_UI_VOCABULARY` 提供中文标签，缺标签回落原值。`target_relations: []`（不锁定任何目标）与 `orient` 缺失 / `{}`（沿用旧行为）语义相反，面板分开显示「启用 / 恢复为未配置」。`4fecc6f7` 把字段搬走后这套编辑器整体移除，上面的实现描述仅作历史记录。
+
+> **上一版溯源 `0448efdc`（2026-12-01）**：`0448efdc` 只改 basic_ai 的安装侧输出接线：把 `98d14ac4` 引入的三层 `outputs.aim` 拍平成一级 **`aim_outputs`**（频道 → 目标名列表），与其它子系统的 `control_outputs` / `rotation_outputs` 同构。插件侧因此把该字段改回 `editor: 'signal_targets'`，`refs` / 信号流图 / 面板标红都回到与其它 `*_outputs` 相同的链路。上游记录将来的驾驶族 / 常规输入族用 `move_outputs` / `regular_outputs`，不新增嵌套层级。同批提交里的桑塔纳踏板动画、Mute_Steel 的 `mute_7_hull`、Pack_Template 的 schema 副本都在内置包之外，不影响快照。
 
 > **更早的溯源 `98d14ac4`（2026-12-01）**：上游新增两个正式子系统类型（en_us schema 84 → 88 份），插件同步补齐 Codec、注册表、field_specs 与面板字段：
 >
@@ -1404,6 +1406,7 @@ test/
 | D35 | 视点发现表（`camera_discovery_targets`）的校验口径 | 与信号目标同域（整个 Part），但只认 `machine_max:camera` / `machine_max:sight` 终端；频道不能写 `camera_sight`（视点未声明时的默认值，等于全车所有视点），广播频道必须被某台视点的 `discovery_inputs` 声明。三条都是 warning（不阻断导出）：上游三种失效都只表现为"少一个视角"、没有日志，插件只能提示不能判死。上游 `content-check.gradle` 第 16 节按同一口径检查内容包 | **实现**（2026-11-19，随上游 `e48a275c` 的 `camera_discovery_targets` 引入） |
 | D36 | 动画关节执行器与 Advanced 连接点 | `machine_max:joint_driver` 是正式类型：安装级只有 `definition` 与 `connector`（指向同子零件的高级连接点），型号静态属性决定 `rotation_order` 与参与驱动的 `axes`。上游 `JointDriverSubsystemAttr.validate` 与 wheel_driver / track_drive / turret_driver 共用 `requireAdvancedConnector`：连接点不存在或不是 Advanced 都抛 `PackContentException`，整份零件定义在双端消失。因此插件补 error `subsystem_connector_not_advanced`（连接点存在、型号可解析、但不是 Advanced），面板的连接点下拉对需要连接点的类型只列 Advanced（已选的 Simple 仍显示并标注原因）；连接点缺失 / 型号缺失继续由 `dangling_signal_target` / `definition_ref_missing` 报 | **实现**（2026-11-24，随上游 `4fcd56e6` 的 `joint_driver` 引入） |
 | D37 | 锁扣连接点独占约束与状态输出 | `machine_max:coupler` 的安装级字段为 `definition`、`connector` 和可选的 `state_outputs` 信号表；状态输出按整个 Part 解析，锁止静态参数仍在型号定义中。`connector` 走 Advanced 校验；上游 `CouplerSubsystemAttr.validate` 另外拒绝两件事，都抛 `PackContentException`（整份零件定义双端消失）：① 主动端绑到 `internal: true` 的连接点——内部连接点按定义永久、不可解扣，与锁扣语义互斥，报 error `subsystem_connector_internal`；② 同子零件内两个锁扣抢同一个高级连接点——主动端按连接点名唯一，报 error `subsystem_connector_shared`（指后声明的那一个并点出先占者）。作用域是子零件：车体一处装四扇门的锁扣，各绑各的连接点即合法。吸附范围 / 锁止窗口 / 分离冲量都在型号静态属性里，实例上没有对应字段 | **实现**（连接点约束随上游 `38b90f8e` 引入；`state_outputs` 随当前快照适配） |
+| D38 | basic_ai 目标关系表搬家后的处理 | 上游 `4fecc6f7` 把 `orient.target_relations` 从安装属性搬到型号静态属性，实例上只剩 `definition` + `aim_outputs`。插件跟着删掉安装级的 `orient` 字段与规则表编辑器，**保留**旧工程里的残值（宽松解码原样留在内部树与工程文件，不静默删作者数据），但不导出（`BasicAiCodec.encode` 不写未知键，上游 `RecordCodecBuilder` 同样忽略它），并由 `collectIssues` 报 warning `basic_ai_orient_legacy` 指路「抄进型号定义」。理由：数据没坏、只是语义搬了家，挡导出没有意义；而规则表已经写不进零件 JSON，不给提示就等于让作者以为它还生效 | **实现**（2026-12-03，随上游 `4fecc6f7` 的静态属性迁移） |
 | Q1 | 内容包定义 JSON | 只读，不纳入业务层 | 用户 |
 | Q2 | 交付形态 | 拆两串 commit | 用户 |
 

@@ -40,8 +40,6 @@ require('./components/KeyValueEditor.vue.js');
 
 require('./components/SignalTargetEditor.vue.js');
 
-require('./components/RuleListEditor.vue.js');
-
 require('./components/LocatorPicker.vue.js');
 
 require('./KeyNameEditor.vue.js');

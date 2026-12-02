@@ -325,18 +325,16 @@ var SUBSYSTEM_TYPES = [
         id: 'machine_max:basic_ai',
         displayName: '基础 AI',
         category: 'experimental',
-        // 无人炮手在 2026-12 抽成 basic_ai：安装级除型号外是平铺的瞄准输出表
-        // （aim_outputs，与 control_outputs / rotation_outputs 同构）和有序目标关系表
-        // （orient.target_relations，先命中先决；每条规则由 type 判别 + relation + 该类
-        // 型参数，如 {type:'team', relation:'friendly', name:'blue'}）。输出表与其它
-        // 子系统共用信号频道编辑器；目标关系表用规则表编辑器（rule_list）写入——
-        // 判别值 / 公共列 / 每支参数与枚举都由 field_specs 的 oneOf 派生，作者不填 JSON。
+        // 无人炮手在 2026-12 抽成 basic_ai：安装级除型号外只有平铺的瞄准输出表
+        // （aim_outputs，与 control_outputs / rotation_outputs 同构）。
+        // 目标关系表（orient.target_relations）在上游 2026-12-03 的改动里搬到型号的
+        // 静态属性，安装项只选型号与接线——工程里没有这个字段，面板也不编辑它；
+        // 存量工程里的旧值由 collectIssues 报 basic_ai_orient_legacy（warning，不导出）。
         // 上游记录驾驶族 / 常规输入族将来加为 move_outputs / regular_outputs，不新增
         // 嵌套层级；搜索/交战距离在型号静态属性里。
         dynamicFields: [
             { field: 'definition',  label: '型号定义',  editor: 'definition_selector', required: true,  defaultValue: '' },
             { field: 'aim_outputs', label: '瞄准输出',  editor: 'signal_targets',      required: false, defaultValue: {} },
-            { field: 'orient',      label: '目标关系表', editor: 'rule_list',           required: false, defaultValue: {} },
         ],
     },
 ];
@@ -571,7 +569,6 @@ var EDITOR_LABELS = {
     enum_selector: '枚举下拉菜单',
     text_input: '文本输入框',
     json_textarea: 'JSON 编辑框',
-    rule_list: '有序规则表编辑器',
     channel_list: '服务频道列表编辑器',
     channel_number_map: '频道数值映射编辑器',
     belt_definition_editor: '交付规格编辑器',

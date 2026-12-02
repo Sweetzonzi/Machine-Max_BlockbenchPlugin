@@ -128,29 +128,15 @@ function isScalarSpec(spec) {
 }
 
 /**
- * 带判别字段的 oneOf 分支：上游把联合压平成 `type + 参数` 时（basic_ai 的目标
- * 关系规则），每个分支都声明 `properties.type.enum: [值]`。按节点当前的 type
- * 选分支，否则 address 只会落在第一支上（entity_type 规则的 id 会被当成未知字段）。
+ * oneOf 节点按「当前值是对象」选对象分支（`textures: string | object`）。
+ *
+ * 上游 2026-12-03 把 basic_ai 的目标关系表搬到型号静态属性后，实例字段里已经
+ * 没有带判别字段的 oneOf（旧的五支规则表随字段一起消失），因此这里只保留
+ * 「对象值找对象分支」这一条。
  */
-function oneOfBranchByType(spec, node) {
-    if (!node || typeof node !== 'object' || Array.isArray(node)) return null;
-    if (typeof node.type !== 'string') return null;
-    for (var i = 0; i < spec.oneOf.length; i++) {
-        var branch = spec.oneOf[i];
-        var prop = branch && branch.properties && branch.properties.type;
-        if (prop && Array.isArray(prop.enum) && prop.enum.length === 1 && prop.enum[0] === node.type) {
-            return branch;
-        }
-    }
-    return null;
-}
-
 function stateForSpec(spec, node) {
     if (!spec) return state('value', node);
     if (Array.isArray(spec.oneOf)) {
-        var branch = oneOfBranchByType(spec, node);
-        if (branch) return state('object', node, { spec: branch });
-        // textures: string | object；按当前值选择分支
         if (node && typeof node === 'object' && !Array.isArray(node)) {
             for (var i = 0; i < spec.oneOf.length; i++) {
                 if (spec.oneOf[i].type === 'object') return state('object', node, { spec: spec.oneOf[i] });

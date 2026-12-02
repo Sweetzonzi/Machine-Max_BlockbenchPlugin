@@ -806,8 +806,9 @@ describe('collectIssues：DANGLING_SIGNAL_TARGET', () => {
         expect(found[0].path.subPartKey).toBe('sub_part.machine_max.main');
     });
 
-    test('basic_ai 的 orient.target_relations 不被当成信号表', () => {
-        // 回归：规则表的形状也是 { key: [...] }，但数组里是规则对象，不能按信号表收集
+    test('basic_ai 的旧 orient.target_relations 不被当成信号表，改为迁移提示', () => {
+        // 回归：规则表的形状也是 { key: [...] }，但数组里是规则对象，不能按信号表收集。
+        // 上游 2026-12-03 把该字段搬到型号静态属性，安装级残值只报 warning。
         const cfg = helpers.createConfig();
         const sp = cfg.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
         sp.subsystems['subsystem.machine_max.ai'] = {
@@ -823,6 +824,24 @@ describe('collectIssues：DANGLING_SIGNAL_TARGET', () => {
         };
         const issues = collectIssues(cfg);
         expect(issues.some(function (p) { return p.code === 'dangling_signal_target'; })).toBe(false);
+        const legacy = issues.filter(function (p) { return p.code === 'basic_ai_orient_legacy'; });
+        expect(legacy).toHaveLength(1);
+        expect(legacy[0].severity).toBe('warning');
+        expect(legacy[0].path.field).toBe('orient');
+    });
+
+    test('basic_ai 的旧 orient 为空对象时也提示（键存在即残留）', () => {
+        const cfg = helpers.createConfig();
+        const sp = cfg.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
+        sp.subsystems['subsystem.machine_max.ai'] = {
+            type: 'machine_max:basic_ai',
+            definition: 'machine_max:basic_ai_gunner',
+            aim_outputs: {},
+            orient: {},
+        };
+        const issues = collectIssues(cfg);
+        expect(issues.filter(function (p) { return p.code === 'basic_ai_orient_legacy'; }))
+            .toHaveLength(1);
     });
 
     test('basic_ai 的 aim_outputs 与其它信号表同口径校验', () => {
@@ -832,13 +851,13 @@ describe('collectIssues：DANGLING_SIGNAL_TARGET', () => {
             type: 'machine_max:basic_ai',
             definition: 'machine_max:basic_ai_gunner',
             aim_outputs: { crew_gunner_control: ['subsystem.machine_max.missing'] },
-            orient: {},
         };
         const issues = collectIssues(cfg);
         const found = issues.filter(function (p) { return p.code === 'dangling_signal_target'; });
         expect(found).toHaveLength(1);
         expect(found[0].severity).toBe('error');
         expect(found[0].path.field).toBe('aim_outputs');
+        expect(issues.some(function (p) { return p.code === 'basic_ai_orient_legacy'; })).toBe(false);
     });
 
     test('跨子零件重名 → duplicate_name（名字在零件内唯一）', () => {

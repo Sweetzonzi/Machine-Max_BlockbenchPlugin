@@ -362,16 +362,17 @@ const TrackDriveCodec = Codec.record({
 
 /**
  * BasicAiCodec — 基础 AI（上游 2026-12 由无人炮手抽象）
- * 字段: definition, aim_outputs, orient
+ * 字段: definition, aim_outputs
  *
- * orient.target_relations 是有序目标关系表（先命中先决），aim_outputs 是平铺的
- * 瞄准输出接线（频道 → 目标名，与 control_outputs 同构）。两者都是宿主 schema 里
- * `additionalProperties: false` 的嵌套对象，逐字段结构由 field_specs 校验；
- * Codec 只保证它们仍是对象，空表编码时省略。
+ * aim_outputs 是平铺的瞄准输出接线（频道 → 目标名，与 control_outputs 同构），
+ * 结构由 field_specs 校验，Codec 只保证它是 map。
+ *
+ * 目标关系表（原安装级 orient.target_relations）在上游 2026-12-03 搬到型号的
+ * 静态属性：安装项不再有 orient，旧工程里残留的键按宽松解码保留在内存里、编码时
+ * 省略（上游 RecordCodecBuilder 同样忽略未知键），由 collectIssues 报 warning。
  */
 const BasicAiCodec = Codec.record({
     definition:  Codec.STRING.field(),
-    orient:      Codec.map(Codec.STRING, Codec.ANY).default({}),
     aim_outputs: Codec.map(Codec.STRING, Codec.STRING.list()).default({}),
 });
 

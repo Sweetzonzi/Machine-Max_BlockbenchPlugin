@@ -84,25 +84,10 @@ describe('field_specs.generated.js', () => {
         // 0448efdc：输出接线拍平成一级 aim_outputs（与 control_outputs 同构）
         expect(basicAi.fields.aim_outputs.additionalProperties.items.type).toBe('string');
         expect(basicAi.fields.outputs).toBeUndefined();
-        // 64451dcd：目标关系规则压平为 type + relation + 参数，schema 用五支 oneOf 表达；
-        // 每支都带 additionalProperties:false，所以「恰好一组参数」由 oneOf 自身保证。
-        const rule = basicAi.fields.orient.properties.target_relations.items;
-        expect(rule.oneOf).toHaveLength(5);
-        const byType = {};
-        for (const branch of rule.oneOf) {
-            expect(branch.type).toBe('object');
-            expect(branch.additionalProperties).toBe(false);
-            byType[branch.properties.type.enum[0]] = branch;
-        }
-        expect(Object.keys(byType)).toEqual(['team', 'entity_type', 'entity_type_tag', 'any', 'hostility']);
-        expect(byType.team.properties.relation.enum).toEqual(['friendly', 'neutral', 'hostile', 'unknown']);
-        expect(byType.team.properties.name.required).toBe(true);
-        expect(byType.team.properties.id).toBeUndefined();
-        // 上一版的两处 $ref 笔误已修，entity_type / entity_type_tag 恢复资源位置校验
-        expect(byType.entity_type.properties.id.references).toBe('resource');
-        expect(byType.entity_type_tag.properties.id.references).toBe('resource');
-        expect(byType.any.properties.id).toBeUndefined();
-        expect(byType.hostility.properties.value.enum).toEqual(['enemy', 'neutral', 'passive']);
+        // 上游 2026-12-03：目标关系表（orient）从安装属性搬到型号静态属性，
+        // 安装项只剩 definition + aim_outputs，字段表里不应再有 orient。
+        expect(basicAi.fields.orient).toBeUndefined();
+        expect(Object.keys(basicAi.fields).sort()).toEqual(['aim_outputs', 'definition', 'type']);
         expect(basicAi.schema).toBe('subsystem/dynamic/basic_ai_dynamic_attr.schema.json');
     });
 

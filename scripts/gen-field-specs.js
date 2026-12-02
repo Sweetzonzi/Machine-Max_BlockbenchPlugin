@@ -168,7 +168,15 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //              2) light 动态属性新增可选 `follow_animation`（默认 false，光源跟随骨骼
 //                 动画），属实例可编辑字段：LightCodec 与 subsystem_types 的
 //                 dynamicFields 同步补上，面板用 boolean_toggle 编辑。
-const UPSTREAM_REVISION = '9ff7d59c';
+//   4fecc6f7 — basic_ai 的目标关系表搬家（相对上一版快照的唯一 schema 变化）：
+//              上游把 `orient.target_relations` 从安装属性搬到型号的静态属性
+//              （BasicAiSubsystemStaticAttr，`TargetRelationRule` 同步移入 static_attr
+//              包），安装级动态属性只剩 `definition` + `aim_outputs`。因此 field_specs
+//              里 basic_ai 少一个 orient 字段；插件删掉安装侧规则表编辑器，旧工程里
+//              残留的 orient 不再导出，由 collectIssues 报 warning
+//              `basic_ai_orient_legacy`。同批提交里的 Java 代码、维护面板与其它内容包
+//              （Mute_Steel / Pack_Template 的 schema 副本）都不进快照。
+const UPSTREAM_REVISION = '4fecc6f7';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;
@@ -380,7 +388,8 @@ function convert(schema, ctx) {
         // 「下列键至少出现一个」——字段规格模型表达不了这层语义，按 oneOf 展开只会
         // 得到一串 any。此时继续走下面的 object 分支：properties / enum /
         // additionalProperties 仍能校验，选择器互斥性留在上游加载期判定。
-        // （上游 basic_ai 的 orient.target_relations 就是这种形状。）
+        // （basic_ai 旧的 orient.target_relations 是这种形状；该字段 2026-12-03 已
+        // 搬到型号静态属性，生成器只保留这段通用处理。）
         const branchesOnlyRequired = schema.oneOf.every((part) => part
             && !part.$ref && !part.type && !part.properties && !part.items
             && Array.isArray(part.required));

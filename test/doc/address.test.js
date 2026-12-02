@@ -275,7 +275,9 @@ describe('doc/address 其它边界', () => {
         expect(result.errors[0].code).toBe('unknown_field');
     });
 
-    test('oneOf 按 type 判别字段选分支（basic_ai 目标关系规则）', () => {
+    test('basic_ai 安装级已没有 orient：旧路径退成 unknown_field', () => {
+        // 上游 2026-12-03 把目标关系表搬到型号静态属性，实例字段只剩 definition +
+        // aim_outputs；工程里残留的旧值不再是可寻址字段（导出也不写它）。
         const config = helpers.createConfig();
         const sp = config.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
         sp.subsystems['subsystem.machine_max.ai'] = {
@@ -285,18 +287,16 @@ describe('doc/address 其它边界', () => {
             orient: {
                 target_relations: [
                     { type: 'team', relation: 'friendly', name: 'blue' },
-                    { type: 'entity_type', relation: 'hostile', id: 'minecraft:player' },
                 ],
             },
         };
         const base = ['parts', 'hull', 'variants', 'default', 'sub_parts',
-            'sub_part.machine_max.main', 'subsystems', 'subsystem.machine_max.ai',
-            'orient', 'target_relations'];
-        expect(doc.read(config, base.concat(['0', 'name']))).toMatchObject({ ok: true, value: 'blue' });
-        expect(doc.read(config, base.concat(['1', 'id'])))
-            .toMatchObject({ ok: true, value: 'minecraft:player' });
-        // 选错分支的参数字段仍是未知字段
-        expect(doc.read(config, base.concat(['1', 'name']))).toMatchObject({ ok: false });
-        expect(doc.read(config, base.concat(['0', 'id']))).toMatchObject({ ok: false });
+            'sub_part.machine_max.main', 'subsystems', 'subsystem.machine_max.ai'];
+        const result = doc.read(config, base.concat(['orient', 'target_relations', '0', 'name']));
+        expect(result.ok).toBe(false);
+        expect(result.errors[0].code).toBe('unknown_field');
+        // 现存的安装级字段照旧可寻址
+        expect(doc.read(config, base.concat(['aim_outputs'])))
+            .toMatchObject({ ok: true, value: {} });
     });
 });

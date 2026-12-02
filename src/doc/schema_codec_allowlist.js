@@ -51,11 +51,9 @@ module.exports = {
         { kind: 'connector', field: 'definition', schema: 'required', codec: "default('')", enforcedBy: 'collectIssues' },
         { kind: 'sub_part', field: 'hit_boxes', schema: 'required+minProperties', codec: 'map', enforcedBy: 'collectIssues' },
         { kind: 'subsystem', field: 'locator', types: ['machine_max:light'], schema: 'required', codec: "default('')", enforcedBy: 'field_specs.completeness' },
-        // basic_ai 的目标关系表：Codec 只保证是对象（键 → 任意 JSON），
-        // 允许的键与每支的必填参数由 field_specs 执行（规则项是 type 判别的五支
-        // oneOf，未知 type / 缺参数 / 参数叠加都会被拦）。
-        // 瞄准输出 aim_outputs 已是 map<string, string[]>，与 schema 同形，不再登记差异。
-        { kind: 'subsystem', field: 'orient', types: ['machine_max:basic_ai'], schema: 'object(target_relations oneOf×5)', codec: 'map<string, any>', enforcedBy: 'field_specs.object' },
+        // basic_ai 的瞄准输出 aim_outputs 已是 map<string, string[]>，与 schema 同形，
+        // 不登记差异。原安装级目标关系表（orient）随上游 2026-12-03 搬到型号静态属性，
+        // 字段已不在 schema 与 Codec 里，旧工程残留键按 unknown_fields: 'preserve' 处理。
         { kind: 'sub_part', field: 'hydrodynamics', schema: 'default {""}', codec: 'default {}', enforcedBy: 'decode_tolerance' },
     ],
 

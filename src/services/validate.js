@@ -440,6 +440,37 @@ function _collectLegacyConditionIssue(partId, vName, spKey, ibKey, ib, problems)
 }
 
 /**
+ * basic_ai 安装级残留的目标关系表（`orient`）。
+ *
+ * 上游 2026-12-03 把目标关系表从安装属性搬到型号的静态属性：安装项只剩
+ * `definition` 与 `aim_outputs`，规则表归型号定义的 `orient.target_relations`。
+ * 旧工程里的 `orient` 仍由宽松解码留在内部树与工程文件里，但导出被 Codec 省略
+ * （上游 RecordCodecBuilder 同样忽略这个未知键），因此它既不会写进零件 JSON，
+ * 也不会生效。
+ *
+ * 报 warning 而不是 error：数据本身没坏，只是语义搬了家，挡导出没有意义。
+ *
+ * @param {string} partId
+ * @param {string} vName
+ * @param {string} spKey
+ * @param {string} ssName - 子系统 key
+ * @param {object} ss - 子系统配置
+ * @param {Array} problems
+ */
+function _collectBasicAiLegacyOrientIssue(partId, vName, spKey, ssName, ss, problems) {
+    if (!_isObject(ss) || ss.type !== 'machine_max:basic_ai') return;
+    if (!Object.prototype.hasOwnProperty.call(ss, 'orient')) return;
+    problems.push(_makeProblem(
+        'warning', CODES.BASIC_AI_ORIENT_LEGACY,
+        '子系统 "' + ssName + '" 在零件 "' + partId + '"/' + vName + ' 子零件 "' + spKey + '"：'
+        + '目标关系表（orient）已由上游搬到型号的静态属性，安装项上这份不会再导出、也不会生效。'
+        + '把 target_relations 抄进该型号定义的 orient 块（内容包的子系统 JSON）即可；'
+        + '旧值留在工程里不影响加载',
+        _mkPath('subsystem', partId, vName, spKey, ssName, null, 'orient')
+    ));
+}
+
+/**
  * 视点发现表（`camera_discovery_targets`，座位与武器控制器）的取值域与频道。
  *
  * 这张表决定座位 / 火控能发现哪些视点，上游 `AbstractSubsystem#resolveViewpoints`
@@ -809,6 +840,9 @@ function collectIssues(config) {
 
                     // 驱动的连接点必须是 Advanced（上游 validate 抛错，整份定义消失）
                     _collectConnectorKindIssue(partId, vName, spKey, ssName, ss, sp, connectorDefs, problems);
+
+                    // 安装级残留的目标关系表（上游已搬到型号静态属性）
+                    _collectBasicAiLegacyOrientIssue(partId, vName, spKey, ssName, ss, problems);
                 }
 
                 // 锁扣的独占约束：内部连接点、同一端点上的两个锁扣

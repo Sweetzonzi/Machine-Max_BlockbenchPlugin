@@ -69,6 +69,7 @@ src/services/
 - **子系统绑定的连接点类型**：`_collectConnectorKindIssue` 对任何 `needsConnector(type)` 的实例判「存在、型号可解析、但不是 Advanced」，报 error `subsystem_connector_not_advanced`（上游 `requireAdvancedConnector` 抛 `PackContentException`，整份零件定义双端消失）。锁扣另有两档独占约束 `_collectCouplerIssues`：绑 `internal: true` 的连接点报 `subsystem_connector_internal`，同子零件内两个锁扣抢同一连接点报 `subsystem_connector_shared`（两者上游同样抛错）。
 - **三类名字（子系统 / 连接点 / 交互区）的唯一性按 Part 判**：`_collectNameConflicts` 一次遍历全部子零件、三类名字共用一张表，报 `duplicate_name`（error）。上游解码期同样判重，重名会让整份零件定义在双端消失。
 - **加载会原样保留坏节点**（`doc/load.js`）：遍历配置时不要假设 `parts[x]` / `variants[x]` / `sub_parts[x]` / 容器是对象，用 `_isObject` 先判形状并按条目报问题，不要抛异常。
+- **上游搬走字段后留下的安装级残值只提示**：`basic_ai` 的 `orient`（目标关系表）在上游 `4fecc6f7` 起归型号静态属性，工程里可能还留着；`_collectBasicAiLegacyOrientIssue` 按「键存在即残留」报 warning `basic_ai_orient_legacy`。它不在 schema 里，`validateTree` 不会当未知字段拦，`BasicAiCodec.encode` 也不写——所以只有这条 warning 能让作者知道规则已不生效（导出不阻断）。
 - 新增服务后同步 `docs/13` §8 与根 `AGENTS.md` 的导入图。
 - 图标生成是独立写盘用例：`icon_generator` 不写 `_uiState`、不 toast、不刷新；字段更新由 UI 在写盘成功后调用 `ops.setPartIcons`。零件路径逐条用 `keys.isSafePartId`，不能复用整包 `assertSafePartIds`。
 

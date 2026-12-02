@@ -222,8 +222,10 @@ var NON_SIGNAL_FIELDS = {
     interact_boxes: true,
     power_outputs: true,
     dismount_locators: true,
-    // basic_ai 的目标关系表：{ target_relations: [{relation, any, …}] } 的值也是
-    // 数组，但数组里是规则对象而不是目标名，按形状识别会误判成信号表。
+    // 旧版 basic_ai 安装级的目标关系表（上游 2026-12-03 已搬到型号静态属性，
+    // 工程里可能还留着）：{ target_relations: [{…}] } 的值也是数组，但数组里是
+    // 规则对象而不是目标名，按形状识别会被误判成信号表。留这一条是为了让存量
+    // 工程不把规则对象报成悬空目标。
     orient: true,
     // 信号表本身不是「频道 → 目标数组」，但同名字段先排除，避免将来形状变化误判
     signal_translations: true,

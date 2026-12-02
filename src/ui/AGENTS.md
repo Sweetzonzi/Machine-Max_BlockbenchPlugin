@@ -19,7 +19,6 @@ src/ui/
 │   ├── field_issues.js             # 终端字段校验标注 mixin（fieldClass / fieldLevel，只标红不显示原因）
 │   ├── definition_viewer.js        # 通用只读定义查看器（5 个"查看定义"入口共用）
 │   ├── SignalTargetEditor.vue.js   # 信号目标编辑器（三面板复用）
-│   ├── RuleListEditor.vue.js       # 有序规则表编辑器（schema oneOf 驱动，basic_ai 目标关系表）
 │   ├── LocatorPicker.vue.js        # 定位器选择（输入框 + datalist + 自由文本）
 │   └── KeyValueEditor.vue.js       # 键值对编辑器
 ├── export/                 # 导出对话框（管线已在 services/）
@@ -68,8 +67,7 @@ src/ui/
 | 生成做旧贴图 | `dialogs/aging_texture_dialog.js` | 第一张源涂装从 Cube 面绑定自动识别；列表选中项只有在已绑定时才优先，无需额外点选。对话框内只勾选追加替换涂装。Cube 表面采样后生成 16 阶段；通过临时原生贴图层和图标离屏渲染预览当前模型，不依赖零件定义；确认后加入普通可编辑 Texture，不自动绑定 Cube；独立菜单命令从当前画布导出 PNG |
 | 定义查看对话框 | `components/definition_viewer.js` | `showDefinitionViewer()` — 5 个"查看定义"入口共用；列表 + 来源徽标 + 只读标记 + 统计条 |
 | 信号目标编辑器 | `components/SignalTargetEditor.vue.js` | SubsystemPanel / ConnectorPanel / InteractBoxPanel 复用；频道增删改、目标过滤去重。候选来自 `utils/signal_target_options.buildSignalTargetOptions(subParts, ns, currentSpKey)`，作用域是**整个变体**（跨子零件候选的 label 追加 ` · <子零件短名>`），交互区不进候选（只发不收）。`power_output` / `power_outputs` 的候选走同文件的 `buildPowerTargetOptions`（只含当前子零件、无 `local`/`global`），由 `SubsystemPanel` 的 `powerTargetOptions` prop 传入 |
-| 有序规则表编辑器 | `components/RuleListEditor.vue.js` | 字段 spec 是「数组 + `items.oneOf`」时用它（当前只有 basic_ai 的 `orient`）。判别值 / 公共列 / 每支参数由 `doc/rule_spec.js` 从 `field_specs` 派生，数组操作在 `lib/rule_edit.js`（切分支整行重建，从结构上排除参数叠加）。组件只吃数组、只吐数组，容器（`orient`）与写回由面板负责；「未配置」与「空表」语义相反，两种状态分开显示。**不要再给这类字段加 JSON 输入** |
-| 终端字段校验标注 | `components/field_issues.js` | App 按 `byItem` / `bySubPart` / `byPartVariant` 切片传 `issue-list`；面板用 `fieldClass(field)` 标红，不显示原因文案。规则表按子路径 `field.rulesKey.<i>` 做行级标注 |
+| 终端字段校验标注 | `components/field_issues.js` | App 按 `byItem` / `bySubPart` / `byPartVariant` 切片传 `issue-list`；面板用 `fieldClass(field)` 标红，不显示原因文案 |
 | 定位器选择 | `components/LocatorPicker.vue.js` | 输入框 + datalist 提示 + 自由文本；不存在的值标红/黄但不拦截输入 |
 | 修改面板样式 | `../styles/mm_mode.css` | 所有类以 `mm-` 为前缀；CSS 自定义属性用于主题 |
 | 修复 Vue 响应式错误 | `App.vue.js` | 使用 `this.$set(obj, key, val)` 处理嵌套变更 |

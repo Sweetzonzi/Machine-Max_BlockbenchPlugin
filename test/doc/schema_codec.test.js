@@ -342,7 +342,8 @@ describe('schema ↔ Codec 差异登记', () => {
         expect(ssTypes.getModules('machine_max:warhead').every((m) => m.critical)).toBe(true);
         expect(ssTypes.needsConnector('machine_max:warhead')).toBe(false);
 
-        // 基础 AI：aim_outputs 是平铺的频道表、orient 是目标关系表，两块原样往返
+        // 基础 AI：aim_outputs 是平铺的频道表；上游 2026-12-03 把目标关系表搬到
+        // 型号静态属性，安装级的旧 orient 只在读盘时按宽松解码保留，编码时省略。
         const ai = SubsystemDispatchCodec.decode({
             type: 'machine_max:basic_ai',
             definition: 'machine_max:basic_ai_gunner',
@@ -354,17 +355,18 @@ describe('schema ↔ Codec 差异登记', () => {
                 ],
             },
         });
+        // 宽松解码把旧字段留在内部树里（不静默丢作者数据），校验据此报 warning
+        expect(ai.orient.target_relations).toHaveLength(2);
         const aiEncoded = SubsystemDispatchCodec.encode(ai);
         expect(aiEncoded.aim_outputs)
             .toEqual({ crew_gunner_control: ['subsystem.machine_max.main_controller'] });
-        expect(aiEncoded.orient.target_relations).toHaveLength(2);
+        expect(aiEncoded.orient).toBeUndefined();
         expect(aiEncoded.outputs).toBeUndefined();
         // 空表按默认值省略，写出最简 JSON
         const minimal = SubsystemDispatchCodec.encode({
             type: 'machine_max:basic_ai',
             definition: 'machine_max:basic_ai_gunner',
             aim_outputs: {},
-            orient: {},
         });
         expect(minimal).toEqual({
             type: 'machine_max:basic_ai',

@@ -138,6 +138,24 @@ describe('doc/validate', () => {
             && e.path.join('.').indexOf('belt_definition') >= 0)).toBe(false);
     });
 
+    test('basic_ai 残留的旧 orient 不被 validateTree 当未知字段拦', () => {
+        // 上游 4fecc6f7 把目标关系表搬到型号静态属性：安装级的 orient 已不是
+        // schema 字段，工程里残留时只有 collectIssues 的
+        // basic_ai_orient_legacy（warning）提示，schema 层不报错、导出不阻断。
+        const config = helpers.createConfig();
+        const sp = config.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
+        sp.subsystems = {
+            'subsystem.machine_max.ai': {
+                type: 'machine_max:basic_ai',
+                definition: 'machine_max:basic_ai_gunner',
+                aim_outputs: { crew_gunner_control: ['subsystem.machine_max.main_controller'] },
+                orient: { target_relations: [{ type: 'any', relation: 'hostile' }] },
+            },
+        };
+        const errors = validate.validateTree(config, { completeness: true });
+        expect(errors.some((e) => e.path.indexOf('orient') >= 0)).toBe(false);
+    });
+
     test('validateTree 同时跑 key 与值校验', () => {
         const config = helpers.createConfig();
         const sp = config.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
