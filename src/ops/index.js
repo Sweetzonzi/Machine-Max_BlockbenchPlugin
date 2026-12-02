@@ -14,6 +14,7 @@ var subsystem = require('./subsystem.js');
 var element = require('./element.js');
 var field = require('./field.js');
 var pack = require('./pack.js');
+var project = require('./project.js');
 var session = require('./session.js');
 
 module.exports = {
@@ -59,6 +60,9 @@ module.exports = {
     setContentPackPath: pack.setContentPackPath,
     updatePackMeta: pack.updatePackMeta,
     updateDependencyPaths: pack.updateDependencyPaths,
+
+    // project.js
+    setProjectScale: project.setProjectScale,
 
     // session.js
     setActive: session.setActive,

@@ -328,6 +328,24 @@ describe('builtin 内容包同步', () => {
         expect(wheel.joint_attrs.xr).toEqual({ lower_limit: 1, upper_limit: -1 });
     });
 
+    test('上游 9ff7d59c：变体 scale 与照明 follow_animation 已同步', () => {
+        for (const locale of ['en_us', 'zh_cn']) {
+            const schemas = path.join(ROOT, 'docs', locale, 'schemas');
+
+            const variant = readJsonc(path.join(schemas, 'part', 'variant_attr.schema.json'));
+            expect(variant.properties.scale.type).toBe('number');
+            expect(variant.properties.scale.exclusiveMinimum).toBe(0);
+            expect(variant.properties.scale.default).toBe(1);
+
+            const light = readJsonc(path.join(schemas, 'subsystem', 'dynamic',
+                'light_dynamic_attr.schema.json'));
+            expect(light.properties.follow_animation.type).toBe('boolean');
+            expect(light.properties.follow_animation.default).toBe(false);
+            // 三个必填字段保持原样：follow_animation 是可选字段
+            expect(light.required).toEqual(['type', 'definition', 'locator']);
+        }
+    });
+
     test('上游锁扣 schema 含状态输出与分离冲量字段', () => {
         for (const locale of ['en_us', 'zh_cn']) {
             const schemas = path.join(ROOT, 'docs', locale, 'schemas', 'subsystem');

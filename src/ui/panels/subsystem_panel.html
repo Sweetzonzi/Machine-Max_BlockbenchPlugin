@@ -275,6 +275,15 @@
                 @enable="enableRuleList(field.field)"
                 @reset="resetRuleList(field.field)" />
 
+            <!-- 布尔开关（boolean_toggle）：可选布尔字段，缺省 false -->
+            <label v-else-if="field.editor === 'boolean_toggle'"
+                style="display:flex;align-items:center;gap:4px;font-size:11px;color:#ccc;cursor:pointer">
+                <input type="checkbox"
+                    :checked="config[field.field] === true"
+                    @change="onFieldChange(field.field, $event.target.checked)" />
+                {{ config[field.field] === true ? '启用' : '关闭（缺省）' }}
+            </label>
+
             <!-- 文本输入 -->
             <input v-else-if="field.editor === 'text_input'" type="text" class="mm-input"
                 :value="config[field.field]"

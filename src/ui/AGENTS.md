@@ -60,7 +60,7 @@ src/ui/
 | 修改标签对话框 | `tag_dialog_helper.js` | `showAddTagDialog(vm, variant)` — 标签 CRUD + 颜色哈希 |
 | 添加新工具栏动作 | `menu.js` → `registerMachineMaxMenu()` | 菜单是纯对象 `{name, icon, click}` — Blockbench 中无 MenuItem 类 |
 | 接线导出 | `../services/export.js` → `executeExport()` | 串联 6 个生成器 + codec 编码 → 通过 `file_writer.js` 写入；对话框只消费统计结果 |
-| 添加设置字段 | `export/export_dialog.js` → `showPackSettingsDialog()` | 8 字段 Dialog；在 `onConfirm` 前添加表单字段 |
+| 添加设置字段 | `export/export_dialog.js` → `showPackSettingsDialog()` / `showExportDialog()` | 两个对话框都带「工程缩放」数字字段（`config.scale`，缺省 1.0），`onConfirm` 里经 `ops.setProjectScale` 写入（撤销边界在 ops 内）；新增设置照此在 form 里加字段 |
 | 内容包对话框 | `dialogs/pack_setup_dialog.js` | 向导主入口，转发 create/open/dependency 三个拆分模块 |
 | 打开已有内容包 | `dialogs/pack_open_dialog.js` | 调 `pack_common.applyPackPath(strict:true)`：校验 meta → 按 `meta.dependencies` 在包父目录解析依赖 → 路径 + 依赖一次写入；未解析到的 id 弹 warning toast 让用户手动选 |
 | 新建零件 / 项目管理对话框 | `dialogs/part_dialogs.js` | 工具栏·面板·右键菜单共用；新建零件走 `ops.createPart`，项目管理改路径走 `pack_common.applyPackPath(strict:false)`（同样解析依赖） |

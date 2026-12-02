@@ -104,8 +104,10 @@ describe('schema ↔ Codec 差异登记', () => {
     });
 
     test('D12 字段已补齐：Codec / registry / 默认值一致', () => {
-        // 仅剩 part.type：上游 const regular 的常量判别字段，省略即默认值。
-        expect(allow.missing_fields.map((e) => e.kind + '.' + e.field)).toEqual(['part.type']);
+        // 仅剩 part.type（上游 const regular 的常量判别字段，省略即默认值）与
+        // variant.scale（工程级倍率由导出生成器统一写，不进插件内部配置）。
+        expect(allow.missing_fields.map((e) => e.kind + '.' + e.field))
+            .toEqual(['part.type', 'variant.scale']);
 
         expect(HitBoxCodec.schema.module.defaultValue).toBe('');
         const hitBox = HitBoxCodec.decode({ id: 'part', type: 'box' });
@@ -368,6 +370,50 @@ describe('schema ↔ Codec 差异登记', () => {
             type: 'machine_max:basic_ai',
             definition: 'machine_max:basic_ai_gunner',
         });
+    });
+
+    test('上游 9ff7d59c：light.follow_animation 可往返，缺省省略', () => {
+        const light = SubsystemDispatchCodec.decode({
+            type: 'machine_max:light',
+            definition: 'machine_max:headlight_white',
+            locator: 'Headlight_L',
+            follow_animation: true,
+        });
+        expect(light.follow_animation).toBe(true);
+        expect(SubsystemDispatchCodec.encode(light).follow_animation).toBe(true);
+        expect(ssTypes.getDynamicFields('machine_max:light').map((f) => f.field))
+            .toContain('follow_animation');
+
+        // 缺省 false：导出省略字段，读回同一个有效值
+        const plain = SubsystemDispatchCodec.decode({
+            type: 'machine_max:light',
+            definition: 'machine_max:headlight_white',
+            locator: 'Headlight_L',
+        });
+        expect(plain.follow_animation).toBe(false);
+        expect(SubsystemDispatchCodec.encode(plain)).not.toHaveProperty('follow_animation');
+
+        // 保存 / 导出链路（PartCodec）里该字段仍在且为 true
+        const part = PartCodec.decode({
+            variants: {
+                model: 'machine_max:model/hull',
+                sub_parts: {
+                    'sub_part.machine_max.main': {
+                        subsystems: {
+                            'subsystem.machine_max.light': {
+                                type: 'machine_max:light',
+                                definition: 'machine_max:headlight_white',
+                                locator: 'Headlight_L',
+                                follow_animation: true,
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        const encoded = PartCodec.encode(part);
+        const sp = encoded.variants.sub_parts['sub_part.machine_max.main'];
+        expect(sp.subsystems['subsystem.machine_max.light'].follow_animation).toBe(true);
     });
 
     test('D13：track_controller / track_drive 已补齐', () => {

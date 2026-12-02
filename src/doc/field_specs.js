@@ -19,10 +19,13 @@ var KINDS = ['part', 'variant', 'sub_part', 'hit_box', 'interact_box', 'connecto
 
 // 配置根字段（只读白名单）。`_uiState` / `_lastMigration` 是内部字段，
 // 路径解析必须在字段白名单阶段返回 unknown_field。
+// `scale` 是工程级导出倍率（无量纲等比倍率，缺省 1.0），范围由 ops/shared.validateWrite
+// 与 services/validate.js 按 float32 判据另查——它不在任何 schema 里，没有字段规格。
 var ROOT_FIELDS = {
     '$schema_version': { type: 'number' },
     namespace: { type: 'string' },
     modelFile: { type: 'string' },
+    scale: { type: 'number' },
     contentPackPath: { type: 'string' },
     dependencyPaths: { type: 'array' },
     packMeta: { type: 'object' },

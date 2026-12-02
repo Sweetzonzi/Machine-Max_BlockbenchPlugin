@@ -1,5 +1,6 @@
 const { createLogger } = require('../utils/logger.js');
 const { PartCodec } = require('../codec/codecs/part_codec.js');
+const projectScale = require('../core/project_scale.js');
 
 /** 模块日志 */
 var log = createLogger('GenPart');
@@ -8,8 +9,50 @@ var log = createLogger('GenPart');
  * parts/*.json 生成器 — 将 MMProjectConfig.parts 中的零件配置导出为 MachineMax 格式的 JSON 文件
  */
 
-function generatePartJSON(partConfig) {
-    return PartCodec.encode(partConfig);
+/**
+ * 把工程级缩放写到编码结果的每个变体对象上（导出副本专用）。
+ *
+ * 编码由 `Codec.either` 决定形状：唯一变体且键名是 `default` 时折叠成「单变体简写」
+ * （对象自身就是变体），否则是「变体名 → 变体」的 map。两种形状都要带上同一个值，
+ * 这也是模组侧解码的两条分支。
+ *
+ * `scale` 不进 VariantCodec（工程里只有 config.scale 一个有效值），所以编码结果里
+ * 本来没有该字段；这里显式补齐，包括 1.0——让导出产物每个变体都自带倍率，
+ * 读产物的人不需要知道运行时缺省值。
+ *
+ * @param {Object} encoded - PartCodec.encode 的结果（会原地写）
+ * @param {number} scale - 合法的正数倍率
+ * @returns {Object} 同一个 encoded 对象
+ */
+function applyVariantScale(encoded, scale) {
+    if (!encoded || typeof encoded !== 'object' || Array.isArray(encoded)) return encoded;
+    var variants = encoded.variants;
+    if (!variants || typeof variants !== 'object' || Array.isArray(variants)) return encoded;
+
+    // 单变体简写：variants 自身就是变体（model 是字符串；变体名恰好叫 model 时值是对象）
+    if (typeof variants.model === 'string') {
+        variants.scale = scale;
+        return encoded;
+    }
+    Object.keys(variants).forEach(function (name) {
+        var variant = variants[name];
+        if (variant && typeof variant === 'object' && !Array.isArray(variant)) {
+            variant.scale = scale;
+        }
+    });
+    return encoded;
+}
+
+/**
+ * 生成单个零件的导出 JSON。
+ *
+ * @param {Object} partConfig - 零件配置（内部树）
+ * @param {number} [scale] - 工程级缩放；省略时按 1.0
+ * @returns {Object} 导出 JSON（含每个变体的 scale）
+ */
+function generatePartJSON(partConfig, scale) {
+    return applyVariantScale(PartCodec.encode(partConfig),
+        scale === undefined ? projectScale.DEFAULT_SCALE : scale);
 }
 
 /**
@@ -56,7 +99,18 @@ function _resolveAllUUIDKeys(partConfig) {
     return partConfig;
 }
 
+/**
+ * 生成全部零件的导出 JSON。
+ *
+ * 工程缩放只解析一次并套到每个零件的每个变体上；值非法时 `resolveScale` 抛错，
+ * 此时调用方（executeExport）尚未写盘——导出管线在更早的步骤也会先拦一次。
+ *
+ * @param {Object} projectConfig - MMProjectConfig
+ * @returns {Object<string, Object>} partId → 导出 JSON
+ * @throws {Error} config.scale 存在但不是有限正数
+ */
 function generateAllParts(projectConfig) {
+    var scale = projectScale.resolveScale(projectConfig);
     const parts = projectConfig.parts || {};
     const result = {};
 
@@ -64,13 +118,13 @@ function generateAllParts(projectConfig) {
         // 深拷贝后解析 UUID 为骨骼名，避免修改实时配置
         var cloned = JSON.parse(JSON.stringify(partConfig));
         _resolveAllUUIDKeys(cloned);
-        result[partId] = generatePartJSON(cloned);
+        result[partId] = generatePartJSON(cloned, scale);
     }
 
-    log.info('generateAllParts: 已生成 ' + Object.keys(result).length + ' 个零件');
+    log.info('generateAllParts: 已生成 ' + Object.keys(result).length + ' 个零件（scale=' + scale + '）');
     return result;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { generatePartJSON, generateAllParts };
+    module.exports = { generatePartJSON, generateAllParts, applyVariantScale };
 }

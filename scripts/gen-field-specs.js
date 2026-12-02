@@ -159,7 +159,16 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //              因此两份选择器恢复为资源位置校验。每支都带 required 与
 //              additionalProperties:false，所以「未知 type / 缺参数 / 参数叠加」
 //              三类错误在插件的 oneOf 校验里就能拦下（上游解码仍是最终判定）。
-const UPSTREAM_REVISION = '64451dcd';
+//   9ff7d59c — 两处上游字段：
+//              1) variant 新增 `scale`（无量纲等比倍率，`exclusiveMinimum: 0`、默认 1）。
+//                 它只进 field_specs 与值校验，不进 VariantCodec：工程里只有
+//                 config.scale 一个有效倍率，导出时由生成器写到导出副本的每个变体上
+//                 （见 src/core/project_scale.js 与 generators/part_generator.js），
+//                 导入时由 services/import_plan 统一评估；
+//              2) light 动态属性新增可选 `follow_animation`（默认 false，光源跟随骨骼
+//                 动画），属实例可编辑字段：LightCodec 与 subsystem_types 的
+//                 dynamicFields 同步补上，面板用 boolean_toggle 编辑。
+const UPSTREAM_REVISION = '9ff7d59c';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;
@@ -454,6 +463,11 @@ function convert(schema, ctx) {
         const out = { type: 'number', integer: false };
         if (schema.minimum !== undefined) out.minimum = schema.minimum;
         if (schema.maximum !== undefined) out.maximum = schema.maximum;
+        // exclusiveMinimum / exclusiveMaximum 是「开区间」下界与上界，不能折成
+        // minimum / maximum（差一个等号）。variant.scale 用 exclusiveMinimum: 0
+        // 表达「严格大于零」，validateRange 按同一语义执行。
+        if (schema.exclusiveMinimum !== undefined) out.exclusiveMinimum = schema.exclusiveMinimum;
+        if (schema.exclusiveMaximum !== undefined) out.exclusiveMaximum = schema.exclusiveMaximum;
         return out;
     }
 

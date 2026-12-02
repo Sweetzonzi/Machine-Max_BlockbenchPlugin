@@ -137,7 +137,7 @@ P2 之后两个面板不再直接写配置；P3 之后计算属性也不写配�
 
 ### 2.4 校验现状
 
-`services/validate.js → collectIssues(config)` 是业务规则的唯一实现（`mode/validation_check.js` 与面板调的也是它）：**25 个 error 产生点 / 8 个 warning 产生点**（P2 新增 `dangling_signal_target`，P3 为字段级问题补 `path.field`，P4 从 `mode/validation.js` 下沉到 `services/validate.js`，随后补 `material_required` / `material_ref_missing`；模块化子系统的碰撞箱 `module` 补 `hit_box_module_unknown` / `hit_box_module_without_subsystem`；装弹机拆分后补 `subsystem_type_unknown`；读盘宽容解码之后，`零件 / 变体 / 子零件` 不是对象时各补一条可定位的问题；上游 `8e9a5263` 后补 `interact_box_condition_legacy_enum`；上游 `e48a275c` 引入 `camera_discovery_targets` 后补三条视点发现类 warning；上游 `4fcd56e6` 起补 `subsystem_connector_not_advanced`——轮/履带/炮塔/关节驱动/锁扣只能绑 Advanced 连接点，Simple 会让上游解码拒绝整份零件定义；上游 `01224841` 起锁扣另补两条独占约束 `subsystem_connector_internal`（绑 internal 连接点）与 `subsystem_connector_shared`（同子零件内两个锁扣抢同一端点）），warning 共 8 个 code：`orphan_element`（分布在 `hit_box` / `connector` / `interact_box` 三个分支）、两个模块名问题、`interact_box_as_signal_target`、旧门控枚举提醒，以及 `viewpoint_discovery_default_channel` / `viewpoint_discovery_not_viewpoint` / `viewpoint_discovery_channel_undeclared`。
+`services/validate.js → collectIssues(config)` 是业务规则的唯一实现（`mode/validation_check.js` 与面板调的也是它）：**26 个 error 产生点 / 9 个 warning 产生点**（P2 新增 `dangling_signal_target`，P3 为字段级问题补 `path.field`，P4 从 `mode/validation.js` 下沉到 `services/validate.js`，随后补 `material_required` / `material_ref_missing`；模块化子系统的碰撞箱 `module` 补 `hit_box_module_unknown` / `hit_box_module_without_subsystem`；装弹机拆分后补 `subsystem_type_unknown`；读盘宽容解码之后，`零件 / 变体 / 子零件` 不是对象时各补一条可定位的问题；上游 `8e9a5263` 后补 `interact_box_condition_legacy_enum`；上游 `e48a275c` 引入 `camera_discovery_targets` 后补三条视点发现类 warning；上游 `4fcd56e6` 起补 `subsystem_connector_not_advanced`——轮/履带/炮塔/关节驱动/锁扣只能绑 Advanced 连接点，Simple 会让上游解码拒绝整份零件定义；上游 `01224841` 起锁扣另补两条独占约束 `subsystem_connector_internal`（绑 internal 连接点）与 `subsystem_connector_shared`（同子零件内两个锁扣抢同一端点）），warning 共 9 个 code：`orphan_element`（分布在 `hit_box` / `connector` / `interact_box` 三个分支）、两个模块名问题、`interact_box_as_signal_target`、旧门控枚举提醒，`viewpoint_discovery_default_channel` / `viewpoint_discovery_not_viewpoint` / `viewpoint_discovery_channel_undeclared`，以及工程级缩放的 `variant_scale_ignored`（变体自带倍率与 `config.scale` 不同，导出以工程值为准；error 侧另有 `project_scale_invalid`）。
 
 业务规则之外还有一层 schema 值与 key 校验（`doc/validate.js` 的 `validateTree`）。两层由 `services/issues.js` 的 `collectAllIssues` 合并成同一份清单，面板徽章、Blockbench 原生校验、导出闸门看到的是同一个结果（§4.3）。
 
@@ -182,7 +182,12 @@ src/doc/field_specs.generated.js（含 provenance）
 
 ### 3.2 快照状态与类型真值
 
-**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **549** 个文件；来源标记为 **`64451dcd`**（88 份 en_us schema；内置 19 materials / 29 connectors / **69** subsystems / 7 control_groups；`sync-builtin --check` 与 `gen-field-specs --check` 零漂移）。
+**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **549** 个文件；来源标记为 **`9ff7d59c`**（88 份 en_us schema；内置 19 materials / 29 connectors / **69** subsystems / 7 control_groups；`sync-schemas --check`、`sync-builtin --check` 与 `gen-field-specs --check` 零漂移）。
+
+`9ff7d59c` 给实例可编辑字段加了两项：
+
+- **`variant.scale`**（`type: number`、`exclusiveMinimum: 0`、默认 1）：无量纲等比倍率，小于 1 缩小、大于 1 放大。该字段**不进 `VariantCodec`**（登记在 `schema_codec_allowlist` 的 `missing_fields`）：工程里只有 `config.scale` 一个有效倍率，导出时由 `generators/part_generator.js` 写到导出副本的每个变体上，导入时由 `services/import_plan.assessImportScales` 先统一目标（见 §6.5）。`field_specs` 仍按 schema 校验导入数据里的该字段——`exclusiveMinimum` 由生成器与 `doc/validate` 的 `validateRange` 按开区间执行。
+- **`light.follow_animation`**（`type: boolean`、默认 false，可选）：缺省时光源挂在定位器的绑定姿态上、只随刚体运动；true 时按画出来的那一帧骨骼采样，体积光贴住会动的灯具本体。`LightCodec` 用 `Codec.BOOL.default(false)`，`subsystem_types.js` 的 `dynamicFields` 用 `boolean_toggle` 编辑器，面板是勾选框；等于默认值时导出省略，读回同一个有效值。
 
 `64451dcd` 把 basic_ai 的目标关系规则压平为 **`type + relation + 参数`**：`orient.target_relations` 的每一项不再包一层选择器对象——`type` 判别（`team` / `entity_type` / `entity_type_tag` / `any` / `hostility`）、`relation` 给出关系、该类型的参数写在同一层（`team`→`name`，`entity_type` / `entity_type_tag`→`id`，`hostility`→`value`，`any` 无参数）。schema 用五支 `oneOf` + `definitions` 表达，每支都带 `required` 与 `additionalProperties: false`，因此「恰好一组参数」由 schema 自身保证：上一版「一个/多个选择器只在加载期报错」的限制不存在了。同一提交把 `entity_type*` 的 `$ref` 笔误改成 `../../base/resource_location.schema.json`，两个选择器恢复资源位置校验，生成器不再打印降级警告。`aim_outputs` 的平铺结构（`0448efdc`）不变。插件侧另给 `doc/address` 加了 oneOf 的判别分支选择，`read` 能按规则的 `type` 找到 `name` / `id` / `value`。
 
@@ -267,6 +272,8 @@ src/doc/field_specs.generated.js（含 provenance）
 | `joint_driver.definition` / `.connector` | 均 required（`ResourceLocation` / `STRING`）；`connector` 指向同子零件的高级连接点 | `.field()` | ✅ 新增类型（上游 `4fcd56e6`）：`JointDriverCodec` + `subsystem_types.js`（`definition_selector` / `connector_selector`）；上游 `validate` 要求 Advanced，插件由 `subsystem_connector_not_advanced` 补 error |
 | `coupler.definition` / `.connector` | 均 required（`ResourceLocation` / `STRING`）；`connector` 指向本子零件的高级连接点，且不能是 `internal`，一个端点只挂一个锁扣 | `.field()` | ✅ 新增类型（上游 `38b90f8e`）：`CouplerCodec` + `subsystem_types.js`（`definition_selector` / `connector_selector`）；上游 `validate` 另拒绝 internal 端点与同子零件内的重复端点，插件由 `subsystem_connector_internal` / `subsystem_connector_shared` 补 error |
 | `variant.animations` / `variant.controllers` | 可选 `resource_location`；缺省取 `model` 同名目录，显式 `machine_max:empty` 表示没有动画集 / 控制器集 | `.default('')`（等于默认时导出省略） | ✅ 语义更新 + 新字段（上游 `4fcd56e6`）：`VariantCodec` 加 `controllers`，面板改为「动画集 / 控制器集」两个输入 |
+| `variant.scale` | 可选 `number`、`exclusiveMinimum: 0`、默认 1 | **缺字段** | **missing_fields**（上游 `9ff7d59c`）：工程级倍率由 `config.scale` 统一表达，`ops.setProjectScale` 编辑、`generators/part_generator.js` 写入导出副本的每个变体、`services/import_plan` 在导入时评估与收敛（§6.5）；`field_specs` 负责导入数据的值与范围校验 |
+| `light.follow_animation` | 可选 `boolean`、默认 `false` | `.default(false)`（等于默认时导出省略） | ✅ 已补（上游 `9ff7d59c`）：`LightCodec` + `subsystem_types.js`（`boolean_toggle`），面板勾选框 |
 | `seat.locator` / `camera.locator` / `sight.locator` | 可选，默认 `""` | `.default('')` | ✅ 已修：与上游 `optionalFieldOf("locator", "")` 一致；registry `null → ''`；不 nullable |
 | 多数对象 | `additionalProperties: false` | 宽松保留 | **unknown_fields 例外**：`unknown_fields: 'preserve'`；导出时由 Codec 剥离 schema 外字段 |
 | `sub_part.projected_area` | `$ref vector_3d` = `number[3]` | `FLOAT.list(3)` | **一致**（schema 自身 example 写成 `{x,y,z}`，是文档 bug） |
@@ -357,7 +364,7 @@ function canExport(config) {
 - `export_dialog.onConfirm`：`canExport` 失败 → `showToast` + 列出问题（复用现有 `buildValidationInfo` 的按 path 分组渲染，改为接收 `canExport` 返回的合并数组，每条挂 `__mmNavigator.selectByIssue` 定位按钮），`return false` 不关对话框。
 - **P3 已实现**：`src/services/export.js` 提供 `canExport` / `assertSafePartIds`；`export_dialog` 打开时与 `onConfirm` 时各跑一次闸门，失败时对话框保持打开。`services/export_pipeline.executeExport` 在**任何 mkdir/writeFile 之前**调用 `assertSafePartIds`。
 - **单一清单**：`toProblem` / `dedupeIssues` 落在 `services/issues.js`，`services/export.js` 仍导出它们以保持既有调用方。面板（`App.vue.js` 的 `validationIssues`）与 Blockbench 原生校验（`mode/validation_check.js`）都调 `collectAllIssues`，所以界面上看到的每一条错误都会挡住导出，反之亦然。
-- `collectIssues` 的 25 个 error 产生点逐条确认可定位（都带 `path`，字段级问题带 `path.field`）；`orphan_element` 放行；`validateTree` 的每条错误也带同样的 `path` 口径。
+- `collectIssues` 的 26 个 error 产生点逐条确认可定位（都带 `path`，字段级问题带 `path.field`）；`orphan_element` 放行；`validateTree` 的每条错误也带同样的 `path` 口径。
 - **两条闸门缺一不可**：`collectIssues` 负责业务完整性（型号是否存在、名称冲突、信号目标断裂、未知/已退役类型），`validateTree` 负责 schema 值与 key（类型、枚举、范围、必填、容器必须是对象）。第三轮审阅的 `"banana"` / `condition:"WHATEVER"` 属于后者——`condition` 自上游 `8e9a5263` 起是 MoLang 表达式，`"WHATEVER"` 不再是 `invalid_enum`；插件只能认出旧枚举字面量并提示（`interact_box_condition_legacy_enum`），表达式本身的对错交给模组侧日志。
 - **编码试跑**：`probeEncodable` 对每个零件做一次 `PartCodec.encode`（深拷贝，不写盘），抛错就报 `encode_failed`。schema 表达不了、只有 codec 才拒的形状靠它兜住——否则 `executeExport` 会在写到一半时抛错，留下半个内容包。该零件已有 error 时跳过试跑，避免重复报错盖住真正原因。
 - **去重按字段，不按 code**：同一路径可能同时被两层报（例如 `definition:''`：`collectIssues` 报 `definition_required`，`validateTree` 报 `missing_required`）。输出前统一 `Problem.path` 为对象并补 `field`，去重键为 `scope|partId|variantName|subPartKey|itemKey|field`；`collectIssues` 优先，`validateTree` 只补空缺。同一字段只留一条；不同字段（如 `definition` 与 `locator`）各自保留，不能因为路径相同就合并。
@@ -584,6 +591,7 @@ v2 只有 `type: 'number'` + `items/minItems/maxItems`，表达不了 `textures`
   integer: false,
   nullable: false,           // 是否允许 null（仅 schema nullable 或 upstream Optional 无默认值字段，如 overwrite / seat.allow_use_items；required 字段禁止）
   minimum: 0, maximum: null,
+  exclusiveMinimum: null, exclusiveMaximum: null, // 开区间；等号也算越界（variant.scale 的 > 0）
   enum: null,                // string 枚举
   oneOf: null,               // [{type,...}, ...]，如 textures: string | object
   properties: null,          // object 的字段表（overwrite）
@@ -604,6 +612,7 @@ v2 只有 `type: 'number'` + `items/minItems/maxItems`，表达不了 `textures`
 |---|---|
 | `variant.textures` | `oneOf: [{type:'string', references:'resource'}, {type:'object', minProperties:1, additionalProperties:{type:'string', references:'resource'}}]` |
 | `variant.model` / `animations` / `controllers` | `type:'string', references:'resource'`（schema 的 `$ref` 是 `resource_location` = 纯 string；它自己的 example 写成 map，属 examples bug，Codec 也只接受 string） |
+| `variant.scale` | `type:'number', exclusiveMinimum: 0`（schema 的 `default` 不进规格；缺省语义由模组运行时与 `config.scale` 承担） |
 | `hit_box.overwrite` | `type:'object', properties: {physics 7 / armor 12 / sounds 2}, additionalProperties: false` |
 | `connector.overwrite` | `type:'object', properties: {12 个}, additionalProperties: false` |
 | `sub_part.projected_area` | `type:'tuple', tuple:[number,number,number], minItems:3, maxItems:3` |
@@ -615,7 +624,7 @@ v2 只有 `type: 'number'` + `items/minItems/maxItems`，表达不了 `textures`
 
 > 最新上游把多处 `$ref` 改成 `allOf: [ { "$ref": ... } ]`（material / direction / variant / projected_area / 各 signal 输出等）。生成器必须先展开 `allOf` 分支，再合并 `default` / `description` 等兄弟键；否则兄弟键会被转成 `type:'any'`，把 `projected_area` 的 tuple、`material` 的 `references:'resource'` 覆盖掉。P1 已修 `mergeAllOf`：当 `extra.type === 'any'` 且 base 有具体类型时保留 base 类型。
 
-`setField` 的值校验顺序：`nullable` 短路 → `oneOf` 逐个尝试 → `type` 基础校验 → `enum` / `minimum` / `maximum` → `tuple` 长度 → `items` 递归 → `properties` / `additionalProperties` 递归。任一失败返回 `errors[]`（可多条），不写入。
+`setField` 的值校验顺序：`nullable` 短路 → `oneOf` 逐个尝试 → `type` 基础校验 → `enum` / `minimum` / `maximum` / `exclusiveMinimum` / `exclusiveMaximum` → `tuple` 长度 → `items` 递归 → `properties` / `additionalProperties` 递归。任一失败返回 `errors[]`（可多条），不写入。
 
 > **本轮上游把 `connector.overwrite` 从 11 项补到 12 项**：新增 `impact_absorption_destroyed`，并给 `impact_absorption` 加 `maximum: 1`；`power_target` 仍只在 connector 顶层，不在 overwrite 规格里。P1 按 schema 的 12 项校验；Java `OverwriteAttr` 的 `power_target` 是已知 schema 外字段，不在 `field_specs` 里放宽。
 
@@ -628,7 +637,7 @@ const { PROVENANCE, SPECS, CONTAINERS, SIDE_EFFECTS } = require('./field_specs.g
 
 PROVENANCE = {
   generator, generator_version, source_locale, source_root,
-  source_revision: '64451dcd',
+  source_revision: '9ff7d59c',
   source_files: 88, source_sha256, generated_from,
 };
 
@@ -763,7 +772,7 @@ validateTree(config, { completeness: true }) → [{ path, code, expected, got, h
 2. `oneOf`：逐个尝试，全失败报 `type_mismatch`，`expected` 列出分支；
 3. `type` 基础校验：`string` / `number` / `integer` / `boolean` / `array` / `object` / `tuple` / `any`；
 4. `enum`：`hit_box.type`、`sub_part.block_collision`、`projectile.type` 等；报 `invalid_enum`，`expected` 给完整枚举；
-5. `minimum` / `maximum`：`thickness`、`mass`、`belt_definition.length` 等；报 `out_of_range`；
+5. `minimum` / `maximum` / `exclusiveMinimum` / `exclusiveMaximum`：`thickness`、`mass`、`belt_definition.length` 等；开区间按「等号也算越界」执行（`variant.scale` 的 `exclusiveMinimum: 0` 因此拒绝 0）；报 `out_of_range`；
 6. `tuple` / `items` / `minItems` / `maxItems`：`projected_area`、`end_bones`、`dismount_locators`；
 7. `properties` / `additionalProperties`：`overwrite`（`hit_box` 的 physics/armor/sounds 分组、`connector` 11 字段、`additionalProperties:false`）；
 8. `completeness:true` 时：`required` 缺失（`isMissingValue`）报 `missing_required`；`minProperties` 不足报 `missing_required`；
@@ -982,7 +991,7 @@ doc.apply(config, path, definition, opts)// 整件替换；返回 {node, reset_f
 
 ## 6. 业务操作层（`src/ops/`）
 
-### 6.1 目录与清单（29 个）
+### 6.1 目录与清单（31 个）
 
 ```
 src/ops/
@@ -995,6 +1004,7 @@ src/ops/
 │                 # renameInteractBox / clearElementMarker / bindMarker / removeNode / addInstance
 ├── field.js      # setField
 ├── pack.js       # setContentPack / setContentPackPath / updatePackMeta / updateDependencyPaths
+├── project.js    # setProjectScale（工程级导出倍率 config.scale，见 §6.5）
 └── session.js    # setActive
 ```
 
@@ -1034,6 +1044,16 @@ src/ops/
 - 打开时要求 `mergeKey`（通常是完整路径）相同；
 - 结构性动作（`create*` / `delete*` / `rename*` / `import*` / `removeNode` / `addInstance` / `bindMarker`）一律 `coalesce:false`；
 - MCP 调用一律 `coalesce:false`（`source === 'mcp'` 时强制）。
+
+### 6.5 工程级缩放 `config.scale`
+
+**模型**：每个 Blockbench 工程只有一个持久化的有效缩放值，保存在配置根字段 `config.scale`（无量纲等比倍率，缺省 `1.0`）。它统一应用于工程内全部 Part 定义及其全部变体，**没有**逐变体 / 逐 Part 的编辑入口。
+
+- **读写**：`createBlankConfig()` 写 `scale: 1.0`；旧工程（没有该字段）由 `ensureDefaults` 的默认值合并补齐。`.bbmodel` 的 Project Property 整块保存配置，保存 / 关闭 / 重开自然保留；`.mm_project.json` 侧载副本的字段白名单也显式带 `scale`。
+- **合法性**：`core/project_scale.js` 是唯一实现。模组侧 `VariantAttr.scale` 按 float 解码，要求有限且严格大于零；合法判定因此同时看 double 与 float32——`0` / 负值 / 非数 / `Infinity` 拒绝，`1e39`（float 上溢成 `Infinity`）与 `1e-46`（float 下溢成 `0`）也拒绝。非法值报 `project_scale_invalid`（error），导出闸门阻断。
+- **编辑**：`ops.setProjectScale(config, { scale })`（撤销边界在内部，一条「修改工程缩放」记录）；对话框入口是导出对话框与内容包设置对话框里的「工程缩放」数字字段。`ops.setField` 写 `['scale']` 同样走 `shared.validateWrite` 的同一套范围校验。
+- **导出**：`executeExport` 在写盘前 `resolveScale` 一次（非法值不留半个包）；`generators/part_generator.generateAllParts` 把该值写到导出副本的每个变体对象上——单变体简写（`variants` 自身带 `scale`）与具名写法（`variants.<name>.scale`）两条分支都写，`1.0` 也显式写出。实时配置不被修改，几何 / 贴图 / 动画 / 共享模型资源一律不动。
+- **导入**：`services/import_plan.assessImportScales` 先看本批每个变体声明的 `scale`（缺省按 `1.0`）。非法值、或同一零件内 / 跨零件的倍率不一致 → 整批拒绝并给出 `文件名 → variants.<名>.scale` 路径；全批一致但与当前 `config.scale` 不同 → `import/scale_dialog.js` 询问「采用导入值 / 保留当前工程值」，取消则整批不写。决议后写入前用 `stripVariantScales` 收敛掉变体自带值，工程里只留 `config.scale` 一个有效倍率（`collectIssues` 对残留且不一致的变体值报 warning `variant_scale_ignored`）。
 
 ---
 

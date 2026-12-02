@@ -15,13 +15,16 @@ const { describe, test, expect, beforeEach, afterAll } = require('bun:test');
 const R = (p) => path.join(__dirname, '../../', p);
 const DRAG = R('src/import/drag_import.js');
 
-const calls = { toasts: [], edits: 0, dialogs: [], flushed: 0, icons: 0, active: [], reads: 0 };
+const calls = { toasts: [], edits: 0, dialogs: [], scaleDialogs: [], flushed: 0, icons: 0, active: [], reads: 0 };
 
 let cfg = null;
 let getConfigImpl = () => cfg;
 let dialogAction = 'overwrite';
 let deferDialog = false;
 let pendingResolve = null;
+let scaleAction = 'keep';
+let deferScale = false;
+let pendingScaleResolve = null;
 let readImpl = null;
 let throwOnEdit = false;
 let editInProgress = false;
@@ -31,6 +34,7 @@ const notify = require(R('src/utils/notify.js'));
 const persistence = require(R('src/utils/persistence.js'));
 const bone = require(R('src/import/bone_resolver.js'));
 const conflict = require(R('src/import/conflict_dialog.js'));
+const scaleDialog = require(R('src/import/scale_dialog.js'));
 const undo = require(R('src/core/undo.js'));
 const svc = require(R('src/services/import.js'));
 const opsSession = require(R('src/ops/session.js'));
@@ -42,6 +46,7 @@ const ORIGINALS = {
     flushSave: persistence.flushSave,
     resolveBoneReferences: bone.resolveBoneReferences,
     showConflictDialog: conflict.showConflictDialog,
+    showScaleDialog: scaleDialog.showScaleDialog,
     runConfigEdit: undo.runConfigEdit,
     isEditInProgress: undo.isEditInProgress,
     readTextFile: svc.readTextFile,
@@ -61,6 +66,11 @@ conflict.showConflictDialog = (options, cb) => {
     calls.dialogs.push(options);
     if (deferDialog) { pendingResolve = cb; return; }
     cb(dialogAction);
+};
+scaleDialog.showScaleDialog = (options, cb) => {
+    calls.scaleDialogs.push(options);
+    if (deferScale) { pendingScaleResolve = cb; return; }
+    cb(scaleAction);
 };
 svc.readTextFile = (p) => {
     calls.reads++;
@@ -95,6 +105,7 @@ afterAll(() => {
     persistence.flushSave = ORIGINALS.flushSave;
     bone.resolveBoneReferences = ORIGINALS.resolveBoneReferences;
     conflict.showConflictDialog = ORIGINALS.showConflictDialog;
+    scaleDialog.showScaleDialog = ORIGINALS.showScaleDialog;
     undo.runConfigEdit = ORIGINALS.runConfigEdit;
     undo.isEditInProgress = ORIGINALS.isEditInProgress;
     svc.readTextFile = ORIGINALS.readTextFile;
@@ -112,6 +123,32 @@ function partJson() {
             tags: [],
         },
     });
+}
+
+/** 单变体简写，可带 scale */
+function scaledPartJson(scale) {
+    var variant = {
+        model: 'machine_max:model/hull',
+        textures: { default: 'machine_max:block/hull' },
+        tags: [],
+    };
+    if (scale !== undefined) variant.scale = scale;
+    return JSON.stringify({ variants: variant });
+}
+
+/** 具名变体写法：{变体名: scale}（scale 为 undefined 表示不声明） */
+function namedScaledPartJson(scales) {
+    var variants = {};
+    Object.keys(scales).forEach(function (name) {
+        var variant = {
+            model: 'machine_max:model/' + name,
+            textures: { default: 'machine_max:block/' + name },
+            tags: [],
+        };
+        if (scales[name] !== undefined) variant.scale = scales[name];
+        variants[name] = variant;
+    });
+    return JSON.stringify({ variants: variants });
 }
 
 function file(name, content) {
@@ -135,6 +172,7 @@ beforeEach(() => {
     calls.toasts = [];
     calls.edits = 0;
     calls.dialogs = [];
+    calls.scaleDialogs = [];
     calls.flushed = 0;
     calls.icons = 0;
     calls.active = [];
@@ -144,6 +182,9 @@ beforeEach(() => {
     dialogAction = 'overwrite';
     deferDialog = false;
     pendingResolve = null;
+    scaleAction = 'keep';
+    deferScale = false;
+    pendingScaleResolve = null;
     readImpl = null;
     throwOnEdit = false;
     editInProgress = false;
@@ -388,5 +429,112 @@ describe('drag_import.importParts — 异步对话框期间的工程变化', () 
         expect(cfg.parts.a.variants).toBeDefined();
         expect(cfg.parts.b.variants).toBeDefined();
         expect(cfg.parts.b.tag).toBeUndefined();
+    });
+});
+
+describe('drag_import.importParts — 工程缩放（config.scale）', () => {
+    test('导入倍率 1.0 与工程 2.0 不同 → 弹框；保留当前工程值', () => {
+        setCfg({});
+        cfg.scale = 2;
+        scaleAction = 'keep';
+
+        drag.importParts([file('a.json')]);
+
+        expect(calls.scaleDialogs.length).toBe(1);
+        expect(calls.scaleDialogs[0]).toEqual({
+            importedScale: 1,
+            currentScale: 2,
+            entryCount: 1,
+        });
+        expect(calls.edits).toBe(1);
+        expect(cfg.scale).toBe(2);
+        expect(cfg.parts.a.variants.default.scale).toBeUndefined();
+        expect(calls.toasts[0].type).toBe('positive');
+    });
+
+    test('选择采用导入值 → config.scale 改为导入值，并在汇总里注明', () => {
+        setCfg({});
+        cfg.scale = 2;
+        scaleAction = 'adopt';
+
+        drag.importParts([file('a.json')]);
+
+        expect(cfg.scale).toBe(1);
+        expect(calls.edits).toBe(1);
+        expect(calls.toasts[0].text).toBe('已导入 1 个零件；工程缩放已改为 1');
+    });
+
+    test('取消倍率决议 → 整批不写，guard 释放后可再次导入', () => {
+        setCfg({});
+        cfg.scale = 2;
+        scaleAction = 'cancel';
+
+        drag.importParts([file('a.json')]);
+
+        expect(calls.edits).toBe(0);
+        expect(cfg.parts).toEqual({});
+        expect(calls.toasts[0].text).toBe('已取消导入');
+
+        scaleAction = 'keep';
+        dialogAction = 'overwrite';
+        drag.importParts([file('b.json')]);
+        expect(keysOf(cfg.parts)).toEqual(['b']);
+    });
+
+    test('同一零件内变体倍率不一致 → 拒绝整批，提示含可定位路径', () => {
+        setCfg({});
+        cfg.scale = 1;
+
+        drag.importParts([
+            file('a.json', namedScaledPartJson({ left: 1, right: 2 })),
+        ]);
+
+        expect(calls.scaleDialogs.length).toBe(0);
+        expect(calls.edits).toBe(0);
+        expect(calls.toasts.length).toBe(1);
+        expect(calls.toasts[0].type).toBe('error');
+        expect(calls.toasts[0].text).toContain('不一致');
+        expect(calls.toasts[0].text).toContain('a.json → variants.left.scale = 1');
+        expect(calls.toasts[0].text).toContain('a.json → variants.right.scale = 2');
+        expect(cfg.parts).toEqual({});
+    });
+
+    test('跨零件倍率不一致 → 拒绝整批', () => {
+        setCfg({});
+        cfg.scale = 1;
+
+        drag.importParts([
+            file('a.json', scaledPartJson(1)),
+            file('b.json', scaledPartJson(2)),
+        ]);
+
+        expect(calls.edits).toBe(0);
+        expect(calls.toasts[0].type).toBe('error');
+        expect(calls.toasts[0].text).toContain('a.json → 变体有效倍率 = 1');
+        expect(calls.toasts[0].text).toContain('b.json → 变体有效倍率 = 2');
+    });
+
+    test('非法倍率（0）→ 拒绝整批并说明原因', () => {
+        setCfg({});
+        cfg.scale = 1;
+
+        drag.importParts([file('a.json', scaledPartJson(0))]);
+
+        expect(calls.edits).toBe(0);
+        expect(calls.toasts[0].type).toBe('error');
+        expect(calls.toasts[0].text).toContain('有限的正数');
+        expect(calls.toasts[0].text).toContain('a.json → variants.default.scale = 0');
+    });
+
+    test('与工程相同时不弹框，写入前收敛掉变体自带的 scale', () => {
+        setCfg({});
+        cfg.scale = 1.5;
+
+        drag.importParts([file('a.json', scaledPartJson(1.5))]);
+
+        expect(calls.scaleDialogs.length).toBe(0);
+        expect(calls.edits).toBe(1);
+        expect(cfg.scale).toBe(1.5);
+        expect(cfg.parts.a.variants.default.scale).toBeUndefined();
     });
 });

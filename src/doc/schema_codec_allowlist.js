@@ -30,6 +30,14 @@ module.exports = {
             why: 'part_definition_schema 新增 type=const regular（default regular，非 required）。'
                 + '插件只编辑 regular 零件，省略即默认值，不把该常量写进工程配置。',
         },
+        {
+            kind: 'variant',
+            field: 'scale',
+            owner: '插件工程级缩放（config.scale）',
+            why: '变体 scale 由导出生成器按工程级倍率统一写入导出副本，不存进插件内部配置：'
+                + '工程里只有 config.scale 一个有效值，避免逐变体 / 逐 Part 的分叉。'
+                + '导入数据里的 scale 仍由 field_specs 校验（number、> 0），由导入流程统一收敛。',
+        },
     ],
 
     // 4) 字段集合多余：Codec 有、schema 没有的运行时字段（容器除外）

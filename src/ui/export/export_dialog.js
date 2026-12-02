@@ -13,11 +13,47 @@ const { createLogger } = require('../../utils/logger.js');
 const { getConfig, saveConfig } = require('../../utils/persistence.js');
 const { showToast } = require('../../utils/notify.js');
 const { canExport, executeExport } = require('../../services/export.js');
+const projectScale = require('../../core/project_scale.js');
 const ops = require('../../ops/index.js');
 const path = require('path');
 
 /** 模块日志 */
 var log = createLogger('ExportDialog');
+
+/** 工程缩放的对话框字段说明（两处对话框共用同一份文案） */
+var SCALE_FIELD = {
+    type: 'number',
+    label: '工程缩放',
+    min: 0.001,
+    max: 1000,
+    step: 0.01,
+    description: '导出倍率（无量纲）：小于 1 缩小、大于 1 放大，必须是有限正数，缺省 1.0。'
+        + '导出时统一写到全部 Part 的全部变体的 scale 字段；工程里只有这一个有效值。',
+};
+
+/**
+ * 校验对话框里的工程缩放并写入配置。
+ *
+ * 撤销边界在 `ops.setProjectScale` 内部；返回值用于决定是否继续后续动作。
+ *
+ * @param {Object} config
+ * @param {*} raw - Dialog 表单值
+ * @returns {number|null} 成功时返回写入的倍率；失败时已提示并返回 null
+ */
+function _applyScaleFromDialog(config, raw) {
+    var value = projectScale.parseScaleInput(raw);
+    if (value === null || !projectScale.isValidScale(value)) {
+        showToast('工程缩放无效：' + projectScale.describeScaleProblem(
+            value === null ? raw : value), 'error', 6000);
+        return null;
+    }
+    var result = ops.setProjectScale(config, { scale: value });
+    if (!result.ok) {
+        showToast(result.error || '工程缩放写入失败', 'error', 6000);
+        return null;
+    }
+    return result.after;
+}
 
 /**
  * 获取默认导出目录（优先 packMeta 缓存 → .bbmodel 同级）
@@ -127,6 +163,7 @@ function showPackSettingsDialog() {
                     value: pm.flat_export !== false,
                     description: '若启用，零件/子系统/连接点将扁平存放；关闭则按模型名分入子文件夹',
                 },
+                scale: Object.assign({ value: projectScale.displayScaleOf(config) }, SCALE_FIELD),
                 manageDeps: {
                     type: 'checkbox',
                     label: '保存后管理依赖包',
@@ -135,6 +172,10 @@ function showPackSettingsDialog() {
                 },
             },
             onConfirm: function (formData) {
+                // 工程缩放与包元数据是两类设置：缩放先校验并写入（撤销边界在 ops 内），
+                // 失败时不继续，避免只改了一半。
+                var scaleAfter = _applyScaleFromDialog(config, formData.scale);
+                if (scaleAfter === null) return false;
                 var metaPatch = {
                     id: formData.packId || defaultPackId,
                     version: formData.packVersion || '1.0',
@@ -182,6 +223,7 @@ function showPackSettingsDialog() {
                     version: packMeta.version,
                     name: packMeta.name,
                     exportDir: packMeta.exportDir,
+                    scale: scaleAfter,
                 });
             },
         }).show();
@@ -331,6 +373,7 @@ function showExportDialog() {
         '模型: ' + (Project ? Project.name : '未命名'),
         '内容包路径: ' + (config.contentPackPath || '未设置'),
         '零件: ' + partCount,
+        '工程缩放: ' + projectScale.displayScaleOf(config),
     ];
 
     try {
@@ -375,6 +418,7 @@ function showExportDialog() {
                     value: pm.description || '',
                     height: 90,
                 },
+                scale: Object.assign({ value: projectScale.displayScaleOf(config) }, SCALE_FIELD),
                 flatExport: {
                     type: 'checkbox',
                     label: '扁平化导出',
@@ -410,6 +454,11 @@ function showExportDialog() {
                     showToast('请先选择导出目录', 'warning');
                     return;
                 }
+
+                // 工程缩放先落配置（撤销边界在 ops.setProjectScale 内）：
+                // 若当前值非法，先让闸门跑就等于把唯一的修正入口挡在外面。
+                var scaleAfter = _applyScaleFromDialog(config, formData.scale);
+                if (scaleAfter === null) return false;
 
                 // 导出闸门：错误阻断，不关闭对话框（docs/13 §4.3）
                 var finalGate = canExport(config);
@@ -452,10 +501,11 @@ function showExportDialog() {
                         ', 连接点: ' + stats.connectors +
                         ', 子系统: ' + stats.subsystems +
                         ', 材料: ' + stats.materials +
-                        ', 语言: ' + stats.langs,
+                        ', 语言: ' + stats.langs +
+                        '\n工程缩放: ' + scaleAfter + '（已写入每个变体的 scale）',
                         'positive', 6000
                     );
-                    log.info('MachineMax 菜单: 导出完成', stats);
+                    log.info('MachineMax 菜单: 导出完成', Object.assign({ scale: scaleAfter }, stats));
                 } catch (e) {
                     log.error('导出失败', e);
                     showToast('导出失败: ' + (e.message || e), 'error', 5000);

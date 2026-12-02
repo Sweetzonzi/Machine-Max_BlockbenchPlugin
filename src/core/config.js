@@ -8,6 +8,7 @@
 'use strict';
 
 const { CONFIG_VERSION } = require('./constants.js');
+const { DEFAULT_SCALE } = require('./project_scale.js');
 const { PartCodec, PartLoadCodec } = require('../codec/codecs/part_codec.js');
 const { VariantCodec } = require('../codec/codecs/variant_codec.js');
 const { SubPartCodec } = require('../codec/codecs/sub_part_codec.js');
@@ -79,7 +80,8 @@ const CONNECTOR_INSTANCE_DEFAULTS = {
 
 /**
  * 创建空白的项目配置（顶层 MMProjectConfig）
- * _uiState 保留手写初始化（不可 codec 化——这些是运行时 UI 状态）
+ * _uiState 保留手写初始化（不可 codec 化——这些是运行时 UI 状态）；
+ * scale 是工程级导出倍率（无量纲、缺省 1.0），没有对应的行内 codec。
  */
 function createBlankConfig() {
     log.debug('createBlankConfig: 创建空白配置，版本=' + CONFIG_VERSION);
@@ -87,6 +89,7 @@ function createBlankConfig() {
         $schema_version: CONFIG_VERSION,
         modelFile: '',
         parts: {},
+        scale: DEFAULT_SCALE,
         contentPackPath: '',
         dependencyPaths: [],
         _uiState: {

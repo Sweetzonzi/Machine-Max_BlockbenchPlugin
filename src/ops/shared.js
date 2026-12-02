@@ -14,6 +14,7 @@ var doc = require('../doc/index.js');
 var keys = require('../doc/keys.js');
 var ports = require('../doc/ports.js');
 var naming = require('../core/naming.js');
+var projectScale = require('../core/project_scale.js');
 var { runConfigEdit } = require('../core/undo.js');
 var { createLogger } = require('../utils/logger.js');
 
@@ -409,6 +410,17 @@ function validateWrite(config, segments, value) {
         if (typeof value !== 'string' || !keys.isValidNamespace(value)) {
             return [makeError(segments, 'invalid_format', '^[a-z0-9_-]+$', value,
                 '命名空间是小写 ASCII 字母/数字/`_`/`-`，不能含点、空格或中文')];
+        }
+        return [];
+    }
+
+    // 根字段 scale 同样不在 record 里：它是无量纲等比倍率，模组侧按 float 解码，
+    // 必须有限且严格大于零（零、负值、非数、无穷、下溢到零都会被拒绝）。
+    if (segments.length === 1 && segments[0] === 'scale') {
+        if (projectScale.scaleInvalidReason(value)) {
+            return [makeError(segments, 'out_of_range',
+                '有限且严格大于 0 的等比倍率', value,
+                projectScale.describeScaleProblem(value))];
         }
         return [];
     }

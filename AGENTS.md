@@ -20,11 +20,12 @@ plugin.js                      # 插件入口（103行）
   │     └── core/content_pack.js  # 内容包目录 I/O（548行）
   │           └── utils/file_writer.js  # 文件写入封装
   ├── core/undo.js              # 原生撤销桥 + runConfigEdit/withUndoEdit + mm_config_changed（约640行）
-  ├── ops/                      # 业务操作层：29 个动作 + 撤销边界
+  ├── core/project_scale.js     # 工程级缩放 config.scale：默认 1.0 / float32 合法性 / 导出解析
+  ├── ops/                      # 业务操作层：31 个动作 + 撤销边界
   │     ├── index.js            # 聚合导出（ops.createPart / ops.setField …）
   │     ├── field.js            # setField + 字段级副作用
   │     ├── part.js / variant.js / sub_part.js / subsystem.js / element.js
-  │     └── pack.js / session.js / shared.js
+  │     └── pack.js / project.js / session.js / shared.js
   │           ├── core/config.js      # 零件/变体/子零件等工厂
   │           ├── core/element_markers.js
   │           ├── core/naming.js
@@ -38,7 +39,7 @@ plugin.js                      # 插件入口（103行）
   │     ├── safe_part_ids.js     # 写盘前 partId 断言
   │     ├── import.js            # 文件读取 + 带注释 JSON 解析（解析在 lib/json_text.js）
   │     │     └── lib/json_text.js  # 纯文本：去 BOM / 剥 // 注释后 JSON.parse（无 fs）
-  │     ├── import_plan.js       # 纯策略：导入计划（new/existing/duplicate）+ 整批冲突决议（无 I/O）
+  │     ├── import_plan.js       # 纯策略：导入计划 + 整批冲突决议 + 变体倍率评估（无 I/O）
   │     ├── pack.js              # 内容包创建/打开 + 依赖链解析
   │     ├── icon_paths.js        # 纯 planner：图标三态 / resource location
   │     ├── icon_visibility.js   # 纯函数：start/end/auto_end → 可见 UUID 集
@@ -55,6 +56,7 @@ plugin.js                      # 插件入口（103行）
   ├── import/                    # 导入编排（docs/15）
   │     ├── drag_import.js       # importParts：菜单多选 + 拖拽共用（一次撤销 / 一次决议 / 一条提示）
   │     ├── conflict_dialog.js   # 整批冲突决议（overwrite / skip / rename / cancel）
+  │     ├── scale_dialog.js      # 变体倍率与 config.scale 不一致时的采用/保留决议
   │     └── bone_resolver.js     # 骨骼名反查 → element_markers + _unresolved_bones
   ├── mcp/                       # MCP 工具层（P5；docs/12）
   │     ├── index.js             # MCP_QUEUE 注册/注销 + 生命周期

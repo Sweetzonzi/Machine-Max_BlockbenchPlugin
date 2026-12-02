@@ -50,6 +50,8 @@ var CODES = {
     VIEWPOINT_DISCOVERY_NOT_VIEWPOINT: 'viewpoint_discovery_not_viewpoint', // 视点发现目标指向的不是 camera / sight（按名解析不报错，但发现结果只留视点）
     VIEWPOINT_DISCOVERY_DEFAULT_CHANNEL: 'viewpoint_discovery_default_channel', // 视点发现频道写成 camera_sight（视点未声明时的默认值，等于全车所有视点）
     VIEWPOINT_DISCOVERY_CHANNEL_UNDECLARED: 'viewpoint_discovery_channel_undeclared', // 广播线路的频道没有一台 camera / sight 声明（永远命中不了）
+    PROJECT_SCALE_INVALID: 'project_scale_invalid',       // config.scale 不是有限正数（模组侧按 float 解码会拒绝）
+    VARIANT_SCALE_IGNORED: 'variant_scale_ignored',       // 变体自带 scale 与工程倍率不同（导出统一使用 config.scale）
 };
 
 /** scope → byItem 桶名映射（仅对"可归属到某个 subpart 条目"的 scope 有意义） */

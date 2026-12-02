@@ -44,6 +44,30 @@ afterAll(function () {
     }
 });
 
+describe('persistence.saveConfig 工程级设置', function () {
+    test('scale 写进 .mm_project.json 侧载副本（关闭重开可读回）', function () {
+        var dir = fs.mkdtempSync(path.join(TMP_ROOT, 'scale-'));
+        var bbmodel = path.join(dir, 'model.bbmodel');
+        var config = {
+            $schema_version: 4,
+            parts: {},
+            scale: 2.5,
+            _uiState: {},
+        };
+        global.Project = { file_path: bbmodel, machine_max_plugin: config, saved: true };
+        try {
+            persistence.saveConfig();
+
+            var sidecar = JSON.parse(fs.readFileSync(
+                path.join(dir, 'model.mm_project.json'), 'utf8'));
+            expect(sidecar.config.scale).toBe(2.5);
+        } finally {
+            delete global.Project;
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
 describe('persistence.healNamespace', function () {
     test('命名空间以包内目录为准：按 id 前缀推出来的旧值被纠正', function () {
         var pack = makePack('m1a2_sep', 'machine_max:m1a2_sep', ['m1a2_sep']);

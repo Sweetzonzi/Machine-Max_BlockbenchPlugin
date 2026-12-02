@@ -146,3 +146,37 @@ describe('services/issues 编码试跑', () => {
         expect(probeEncodable(baseConfig(), [])).toEqual([]);
     });
 });
+
+describe('services/issues 工程级缩放', () => {
+    test('config.scale 非法 → project_scale_invalid（error），导出闸门阻断', () => {
+        const cfg = baseConfig();
+        cfg.scale = 0;
+
+        const issues = collectAllIssues(cfg);
+        const hit = findByCode(issues, 'project_scale_invalid');
+        expect(hit).toHaveLength(1);
+        expect(hit[0].severity).toBe('error');
+        expect(hit[0].path.field).toBe('scale');
+        expect(canExport(cfg).ok).toBe(false);
+    });
+
+    test('浮点下溢到零也算非法（模组按 float 解码会拒绝）', () => {
+        const cfg = baseConfig();
+        cfg.scale = 1e-46;
+        expect(findByCode(collectAllIssues(cfg), 'project_scale_invalid')).toHaveLength(1);
+    });
+
+    test('变体自带 scale 与工程值不同 → warning variant_scale_ignored；相同则不提示', () => {
+        const cfg = baseConfig();
+        cfg.scale = 1;
+        cfg.parts.hull.variants.default.scale = 2;
+
+        const hit = findByCode(collectAllIssues(cfg), 'variant_scale_ignored');
+        expect(hit).toHaveLength(1);
+        expect(hit[0].severity).toBe('warning');
+        expect(hit[0].path.field).toBe('scale');
+
+        cfg.parts.hull.variants.default.scale = 1;
+        expect(findByCode(collectAllIssues(cfg), 'variant_scale_ignored')).toHaveLength(0);
+    });
+});

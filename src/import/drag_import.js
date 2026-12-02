@@ -2,13 +2,17 @@
  * drag_import.js — 导入编排（菜单「导入零件 JSON…」与拖拽共用）
  *
  * 管线：文件选择/拖拽 → normalizeInputs（唯一 I/O 点）→ import_plan.planImports（纯策略）
- *      → 一次冲突决议 → import_plan.resolvePlan → 一次 runConfigEdit → flushSave → 一条汇总 toast
+ *      → 变体倍率评估（import_plan.assessImportScales）→ 一次倍率决议 → 一次冲突决议
+ *      → import_plan.resolvePlan → 一次 runConfigEdit → flushSave → 一条汇总 toast
  *
  * 设计约束（docs/15 §4.3）：
  *   - 整批只产生一条撤销记录，`runConfigEdit` 内只做同步写入；
  *   - 冲突只询问一次，策略对整批生效；取消 = 整批不写；
  *   - 同一时刻只允许一条导入流程（模块级 `_importing`）；
  *   - 对话框是异步的：回调里重新取 `config` 并**重新规划**，避免用到过期快照。
+ *   - 变体倍率（variant.scale）先评估再写入：非法或批内不一致直接拒绝整批，
+ *     全批一致但与 config.scale 不同则询问采用导入值还是保留工程值。写入前把
+ *     各变体自带的 scale 收敛掉，工程里只留 config.scale 一个有效倍率。
  */
 
 'use strict';
@@ -18,6 +22,7 @@ const { showToast } = require('../utils/notify.js');
 const { getConfig, flushSave } = require('../utils/persistence.js');
 const { resolveBoneReferences } = require('./bone_resolver.js');
 const { showConflictDialog } = require('./conflict_dialog.js');
+const { showScaleDialog } = require('./scale_dialog.js');
 const undo = require('../core/undo.js');
 const importService = require('../services/import.js');
 const importPlan = require('../services/import_plan.js');
@@ -62,7 +67,7 @@ function listFileNames(failures) {
 /**
  * 一条汇总提示的文案（docs/15 §4.3 文案矩阵）。
  * @param {{written?: number, skipped?: number, failures?: Array, ignored?: number,
- *          unresolved?: number}} info
+ *          unresolved?: number, scaleAdopted?: number|null}} info
  * @returns {string}
  */
 function summaryText(info) {
@@ -72,6 +77,9 @@ function summaryText(info) {
     var failures = info.failures || [];
     var ignored = info.ignored || 0;
     var unresolved = info.unresolved || 0;
+    var scaleAdopted = info.scaleAdopted;
+    var scaleNote = (typeof scaleAdopted === 'number' && isFinite(scaleAdopted))
+        ? '；工程缩放已改为 ' + scaleAdopted : '';
 
     if (written === 0 && skipped > 0) {
         var skipNotes = [];
@@ -92,7 +100,7 @@ function summaryText(info) {
     if (skipped) notes.push('跳过 ' + skipped);
     if (unresolved) notes.push(unresolved + ' 个骨骼未在大纲树中找到');
 
-    return '已导入 ' + written + ' 个零件' + (notes.length ? '（' + notes.join('；') + '）' : '');
+    return '已导入 ' + written + ' 个零件' + (notes.length ? '（' + notes.join('；') + '）' : '') + scaleNote;
 }
 
 // =============================================================================
@@ -160,7 +168,47 @@ function normalizeInputs(files) {
 // =============================================================================
 
 /**
+ * 倍率评估通过后继续走冲突决议 / 直接写入。
+ *
+ * @param {{inputs: Array, failures: Array, ignored: number}} norm - 归一化结果
+ * @param {Object} config - 导入开始时拿到的 config（用于异步回调后的引用比对）
+ * @param {'keep'|'adopt'} scaleDecision - 倍率决议
+ */
+function dispatchPlan(norm, config, scaleDecision) {
+    var plan = importPlan.planImports(norm.inputs, config.parts || {});
+    if (!plan.entries.length) {
+        _importing = false;
+        var allFailures = norm.failures.concat(plan.failures);
+        log.warn('importParts: 所有文件都解析失败', { failures: allFailures });
+        showToast(summaryText({ failures: allFailures, ignored: norm.ignored }), 'error', 5000);
+        return;
+    }
+
+    if (plan.existingIds.length) {
+        var conflictIds = plan.existingIds;
+        log.info('importParts: 等待冲突决议', {
+            conflictIds: conflictIds,
+            entryCount: plan.entries.length,
+        });
+        showConflictDialog({
+            typeLabel: '零件',
+            conflictIds: conflictIds,
+            isBatch: plan.entries.length > 1 || conflictIds.length > 1,
+            entryCount: plan.entries.length,
+        }, function (action) {
+            applyPlan(norm.inputs, norm.failures, action, config, norm.ignored, scaleDecision);
+        });
+        return; // guard 由 applyPlan 释放
+    }
+
+    applyPlan(norm.inputs, norm.failures, 'overwrite', config, norm.ignored, scaleDecision);
+}
+
+/**
  * 导入一批零件 JSON（菜单与拖拽的唯一入口）。
+ *
+ * 变体倍率在冲突决议之前先评估：非法或批内不一致直接拒绝整批（带可定位路径），
+ * 全批一致但与 config.scale 不同则先问「采用导入值 / 保留当前工程值」。
  *
  * @param {Array<{name?: string, path?: string, content?: string}>} files
  */
@@ -199,24 +247,42 @@ function importParts(files) {
             return;
         }
 
-        if (plan.existingIds.length) {
-            var conflictIds = plan.existingIds;
-            log.info('importParts: 等待冲突决议', {
-                conflictIds: conflictIds,
-                entryCount: plan.entries.length,
+        // 变体倍率评估：非法 / 批内不一致 → 整批拒绝，不做静默归一
+        var assessment = importPlan.assessImportScales(plan.entries, config.scale);
+        if (!assessment.ok) {
+            _importing = false;
+            log.warn('importParts: 变体倍率不满足统一前提，整批拒绝', {
+                reason: assessment.reason,
+                problems: assessment.problems,
             });
-            showConflictDialog({
-                typeLabel: '零件',
-                conflictIds: conflictIds,
-                isBatch: plan.entries.length > 1 || conflictIds.length > 1,
-                entryCount: plan.entries.length,
-            }, function (action) {
-                applyPlan(norm.inputs, norm.failures, action, config, norm.ignored);
-            });
-            return; // guard 由 applyPlan 释放
+            showToast(importPlan.describeScaleProblems(assessment), 'error', 7000);
+            return;
         }
 
-        applyPlan(norm.inputs, norm.failures, 'overwrite', config, norm.ignored);
+        if (assessment.needsPrompt) {
+            var entryCount = plan.entries.length;
+            log.info('importParts: 等待倍率决议', {
+                importedScale: assessment.importedScale,
+                currentScale: assessment.currentScale,
+                entryCount: entryCount,
+            });
+            showScaleDialog({
+                importedScale: assessment.importedScale,
+                currentScale: assessment.currentScale,
+                entryCount: entryCount,
+            }, function (action) {
+                if (action === 'cancel') {
+                    _importing = false;
+                    log.info('importParts: 用户取消倍率决议（放弃整批）');
+                    showToast('已取消导入');
+                    return;
+                }
+                dispatchPlan(norm, config, action === 'adopt' ? 'adopt' : 'keep');
+            });
+            return; // guard 由回调释放
+        }
+
+        dispatchPlan(norm, config, 'keep');
     } catch (err) {
         _importing = false;
         throw err;
@@ -231,8 +297,9 @@ function importParts(files) {
  * @param {string} action - 'overwrite' | 'skip' | 'rename' | 'cancel'
  * @param {Object} entryConfig - 弹框前拿到的 config（用于引用比对）
  * @param {number} ignored - 非 JSON 文件数
+ * @param {'keep'|'adopt'} [scaleDecision] - 倍率决议：采用导入值 / 保留当前工程值
  */
-function applyPlan(inputs, normFailures, action, entryConfig, ignored) {
+function applyPlan(inputs, normFailures, action, entryConfig, ignored, scaleDecision) {
     try {
         if (action === 'cancel') {
             log.info('applyPlan: 用户取消导入');
@@ -253,6 +320,19 @@ function applyPlan(inputs, normFailures, action, entryConfig, ignored) {
 
         // 用最新 config.parts 重新规划：对话框期间新增的零件也要参与冲突/改名判断
         var plan = importPlan.planImports(inputs, config.parts || {});
+
+        // 对话框期间配置可能被改过（例如作者手动改了工程缩放）：按最新值再评估一次，
+        // 不满足统一前提就整批拒绝，避免写进与提示不一致的结果。
+        var assessment = importPlan.assessImportScales(plan.entries, config.scale);
+        if (!assessment.ok) {
+            log.warn('applyPlan: 变体倍率不满足统一前提，整批拒绝', {
+                reason: assessment.reason,
+                problems: assessment.problems,
+            });
+            showToast(importPlan.describeScaleProblems(assessment), 'error', 7000);
+            return;
+        }
+
         var failures = (normFailures || []).concat(plan.failures);
         var resolved = importPlan.resolvePlan(plan, action);
 
@@ -278,11 +358,23 @@ function applyPlan(inputs, normFailures, action, entryConfig, ignored) {
         }
 
         var unresolvedTotal = 0;
+        var adoptedScale = null;
+        var strippedScales = 0;
         try {
             undo.runConfigEdit('导入 ' + writable.length + ' 个零件', function () {
                 if (!config.parts) config.parts = {};
+                // 倍率决议：采用导入值时与零件写入共用这一条撤销记录（批量动作在外层
+                // 开记录、内层并入，见 src/ops/AGENTS.md）。单独改工程缩放走
+                // ops.setProjectScale，撤销边界在对话框那一路。
+                if (scaleDecision === 'adopt' && assessment.importedScale !== null) {
+                    config.scale = assessment.importedScale;
+                    adoptedScale = assessment.importedScale;
+                }
                 for (var k = 0; k < writable.length; k++) {
                     var item = writable[k];
+                    // 工程里只留 config.scale 一个有效倍率：导入定义自带的逐变体 scale
+                    // 已在上面的评估 / 决议里处理过，写入前统一收敛掉。
+                    strippedScales += importPlan.stripVariantScales(item.partConfig);
                     // 先写入，骨骼反查要靠 config.parts[finalId] 找零件
                     config.parts[item.finalId] = item.partConfig;
                     resolveBoneReferences(config, item.finalId);
@@ -294,6 +386,10 @@ function applyPlan(inputs, normFailures, action, entryConfig, ignored) {
             showToast('导入失败：' + (err && err.message ? err.message : '未知错误')
                 + '（若未自动回滚，请 Ctrl+Z 或重新打开项目）', 'error', 5000);
             return; // 不 refresh / 不 setActive / 不落盘 / 不报成功
+        }
+        if (strippedScales > 0) {
+            log.info('applyPlan: 已把 ' + strippedScales + ' 个变体自带的 scale 收敛到 config.scale'
+                + (adoptedScale === null ? '' : '（采用导入值）'), { scale: config.scale });
         }
 
         // 活动上下文：仅在当前为空或已失效时切到本批第一个零件（只改 _uiState，不落盘）
@@ -319,6 +415,7 @@ function applyPlan(inputs, normFailures, action, entryConfig, ignored) {
             failures: failures,
             ignored: ignored,
             unresolved: unresolvedTotal,
+            scaleAdopted: adoptedScale,
         }), (failures.length || unresolvedTotal) ? 'warning' : 'positive', 5000);
     } finally {
         _importing = false;

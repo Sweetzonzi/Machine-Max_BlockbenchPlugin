@@ -10,6 +10,7 @@ var { getMarkersForVariant, detectOwnerSubPart } = require('../core/element_mark
 var ssTypes = require('../core/subsystem_types.js');
 var cp = require('../core/content_pack_manager.js');
 var { CODES, isMissingValue } = require('../core/validation_types.js');
+var projectScale = require('../core/project_scale.js');
 var docRefs = require('../doc/refs.js');
 var ports = require('../doc/ports.js');
 
@@ -580,6 +581,32 @@ function _collectUnknownSubsystemTypeIssue(partId, vName, spKey, ssName, ssType,
 }
 
 /**
+ * 变体自带 scale 的提示：工程级缩放是唯一有效倍率，导出会把每个变体的 scale
+ * 统一写成 config.scale，变体上的值被覆盖。这里报一条 warning，免得作者以为
+ * 逐变体设置生效。非法值（0 / 非数等）交给 validateTree 按 schema 报错，不重复。
+ *
+ * @param {Object} config
+ * @param {string} partId
+ * @param {string} vName
+ * @param {Object} variant
+ * @param {Array} problems
+ */
+function _collectVariantScaleIssue(config, partId, vName, variant, problems) {
+    if (!Object.prototype.hasOwnProperty.call(variant, 'scale')) return;
+    var declared = variant.scale;
+    if (!projectScale.isValidScale(declared)) return;
+    var effective = projectScale.displayScaleOf(config);
+    if (projectScale.isSameScale(declared, effective)) return;
+    problems.push(_makeProblem(
+        'warning', CODES.VARIANT_SCALE_IGNORED,
+        '零件 "' + partId + '" 变体 "' + vName + '" 自带 scale=' + declared
+        + '，与工程缩放 ' + effective + '（config.scale）不同；导出统一使用工程倍率，'
+        + '变体上的值被忽略。需要不同倍率请拆成独立工程',
+        _mkPath('variant', partId, vName, null, null, null, 'scale')
+    ));
+}
+
+/**
  * 唯一校验实现：收集所有问题的结构化 Problem 数组
  * @param {Object} config - MM 项目配置
  * @returns {Array} Problem[]
@@ -588,6 +615,16 @@ function collectIssues(config) {
     var problems = [];
     var parts = (config && config.parts) || {};
     var partIds = Object.keys(parts);
+
+    // 工程级缩放（config.scale）：导出时写进每个变体的 scale，模组侧按 float 解码，
+    // 非有限 / 非正 / 转 float 后溢出或下溢都会让整份零件定义加载失败，导出前必须拦。
+    if (config && config.scale !== undefined && projectScale.scaleInvalidReason(config.scale)) {
+        problems.push(_makeProblem(
+            'error', CODES.PROJECT_SCALE_INVALID,
+            projectScale.describeScaleProblem(config.scale) + '；导出被拦截，请改成有限的正数（缺省 1.0）',
+            _mkPath('config', '', '', null, null, null, 'scale')
+        ));
+    }
 
     if (partIds.length === 0) {
         problems.push(_makeProblem(
@@ -644,6 +681,8 @@ function collectIssues(config) {
                     _mkPath('variant', partId, vName, null, null, null, 'model')
                 ));
             }
+
+            _collectVariantScaleIssue(config, partId, vName, variant, problems);
 
             var subParts = _isObject(variant.sub_parts) ? variant.sub_parts : {};
             var spKeys = Object.keys(subParts);

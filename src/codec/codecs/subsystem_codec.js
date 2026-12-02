@@ -122,11 +122,17 @@ const ItemStorageCodec = Codec.record({
 
 /**
  * LightCodec — 灯光（`machine_max:light`，上游 2026-11 由 `lighting` 改名）
- * 字段: definition, locator
+ * 字段: definition, locator, follow_animation
+ *
+ * `follow_animation`（上游 2026-12 新增，可选）：缺省 false 时光源挂在定位器的
+ * 绑定姿态上、只随刚体运动；true 时按画出来的那一帧骨骼采样，体积光贴住会动的
+ * 灯具本体。上游是 Optional<Boolean> 缺省 false，因此用 `.default(false)`：
+ * 等于默认值时导出省略，读回得到同一个有效值。
  */
 const LightCodec = Codec.record({
-    definition: Codec.STRING.field(),
-    locator:    Codec.STRING.default(''),
+    definition:       Codec.STRING.field(),
+    locator:          Codec.STRING.default(''),
+    follow_animation: Codec.BOOL.default(false),
 });
 
 /**

@@ -13,10 +13,20 @@
 
 var jsonText = require('../lib/json_text.js');
 var keys = require('../doc/keys.js');
+var projectScale = require('../core/project_scale.js');
 var PartCodec = require('../codec/codecs/part_codec.js').PartCodec;
 var normalizePartConfig = require('../core/config.js').normalizePartConfig;
 
 var JSON_SUFFIX_RE = /\.json$/i;
+
+/** 严格的对象判定（排除 null / 数组） */
+function isObject(v) {
+    return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+}
 
 /** 取路径的最后一段（`/` 与 `\` 都算分隔符）；无路径返回 ''。 */
 function basenameOf(filePath) {
@@ -234,7 +244,228 @@ function resolvePlan(plan, action) {
     return { entries: resolved, cancelled: false };
 }
 
+// =============================================================================
+// 变体倍率（scale）—— 导入期的统一目标评估
+// =============================================================================
+//
+// 工程里只有 config.scale 一个有效倍率，导出会写到全部变体的 scale 上。导入的零件
+// 定义可能自带逐变体的 scale：这里只负责「把差异找出来」，不做静默归一。
+//   - 有非法值（0 / 负值 / 非数 / 转 float 溢出或下溢）→ 报可定位问题并拒绝整批；
+//   - 同一批内倍率不一致（同一零件内、或跨零件/跨文件）→ 报可定位问题并拒绝整批，
+//     要求作者先明确统一目标；
+//   - 全批一致但与当前 config.scale 不同 → 交给调用方弹框询问「采用导入值 / 保留当前工程值」。
+// 以上判定都是纯函数：不读盘、不写配置、不弹框。
+
+/**
+ * 收集一个零件定义里各变体的 scale。
+ *
+ * 未声明的变体按 1.0 处理（模组侧运行时缺省值），因此 `distinct` 只记录**声明值**，
+ * 由调用方按「没有声明 → 1.0」补默认。
+ *
+ * @param {Object} partConfig - PartCodec.decode 之后的零件配置
+ * @returns {{declared: Array<{variant: string, scale: number}>,
+ *            invalid: Array<{variant: string, value: *, reason: string}>,
+ *            distinct: number[]}} 声明值 / 非法值 / 去重后的合法声明值
+ */
+function collectVariantScales(partConfig) {
+    var variants = partConfig && partConfig.variants;
+    var declared = [];
+    var invalid = [];
+    var distinct = [];
+    if (!isObject(variants)) return { declared: declared, invalid: invalid, distinct: distinct };
+
+    Object.keys(variants).forEach(function (name) {
+        var variant = variants[name];
+        if (!isObject(variant) || !hasOwn(variant, 'scale')) return;
+        var raw = variant.scale;
+        if (projectScale.isValidScale(raw)) {
+            declared.push({ variant: name, scale: raw });
+            if (distinct.indexOf(raw) < 0) distinct.push(raw);
+        } else {
+            invalid.push({
+                variant: name,
+                value: raw,
+                reason: projectScale.scaleInvalidReason(raw),
+            });
+        }
+    });
+
+    return { declared: declared, invalid: invalid, distinct: distinct };
+}
+
+/**
+ * 评估整批导入内容的变体倍率。
+ *
+ * @param {Array<{fileName?: string, partId?: string, partConfig: Object}>} entries
+ * @param {number} [currentScale] - 当前工程的 config.scale
+ * @returns {{
+ *   ok: boolean,
+ *   reason: null|'variant_scale_invalid'|'variant_scale_conflict',
+ *   problems: Array<{fileName: string, partId: string, variantName: string,
+ *                    value: *, scale: number|null, reason: string, path: string}>,
+ *   importedScale: number|null,
+ *   currentScale: number,
+ *   needsPrompt: boolean
+ * }} `ok:false` 时整批拒绝；`needsPrompt` 时由调用方询问采用导入值还是保留当前工程值
+ */
+function assessImportScales(entries, currentScale) {
+    var list = Array.isArray(entries) ? entries : [];
+    var current = projectScale.isValidScale(currentScale)
+        ? currentScale : projectScale.DEFAULT_SCALE;
+    var problems = [];
+    var perEntry = [];
+
+    for (var i = 0; i < list.length; i++) {
+        var entry = list[i] || {};
+        var partId = String(entry.partId || '');
+        var fileName = String(entry.fileName || partId);
+        var info = collectVariantScales(entry.partConfig);
+        for (var bi = 0; bi < info.invalid.length; bi++) {
+            var bad = info.invalid[bi];
+            problems.push({
+                fileName: fileName,
+                partId: partId,
+                variantName: bad.variant,
+                value: bad.value,
+                scale: null,
+                reason: bad.reason,
+                path: fileName + ' → variants.' + bad.variant + '.scale',
+            });
+        }
+        perEntry.push({
+            fileName: fileName,
+            partId: partId,
+            declared: info.declared,
+            distinct: info.distinct,
+            // 没有声明 → 1.0；同一件内出现多个声明值 → null（分叉，下面单独报）
+            effective: info.distinct.length === 1 ? info.distinct[0]
+                : (info.distinct.length === 0 ? projectScale.DEFAULT_SCALE : null),
+        });
+    }
+
+    if (problems.length > 0) {
+        return {
+            ok: false,
+            reason: 'variant_scale_invalid',
+            problems: problems,
+            importedScale: null,
+            currentScale: current,
+            needsPrompt: false,
+        };
+    }
+
+    var conflict = false;
+    var values = [];
+    for (var j = 0; j < perEntry.length; j++) {
+        var item = perEntry[j];
+        if (item.distinct.length > 1) {
+            conflict = true;
+            for (var di = 0; di < item.declared.length; di++) {
+                problems.push({
+                    fileName: item.fileName,
+                    partId: item.partId,
+                    variantName: item.declared[di].variant,
+                    value: item.declared[di].scale,
+                    scale: item.declared[di].scale,
+                    reason: 'variant_scale_conflict',
+                    path: item.fileName + ' → variants.' + item.declared[di].variant + '.scale',
+                });
+            }
+            continue;
+        }
+        // 本件内部已分叉的条目不参与跨件比较（上面已按变体逐个报过）
+        if (item.effective !== null) values.push(item.effective);
+    }
+
+    // 跨零件 / 跨文件的倍率分叉
+    var distinctAcross = values.filter(function (value, index) {
+        return values.indexOf(value) === index;
+    });
+    if (distinctAcross.length > 1) {
+        conflict = true;
+        for (var k = 0; k < perEntry.length; k++) {
+            var cur = perEntry[k];
+            if (cur.effective === null) continue;   // 该件内部已单独报过
+            problems.push({
+                fileName: cur.fileName,
+                partId: cur.partId,
+                variantName: '',
+                value: cur.effective,
+                scale: cur.effective,
+                reason: 'variant_scale_conflict',
+                path: cur.fileName + ' → 变体有效倍率',
+            });
+        }
+    }
+
+    if (conflict) {
+        return {
+            ok: false,
+            reason: 'variant_scale_conflict',
+            problems: problems,
+            importedScale: null,
+            currentScale: current,
+            needsPrompt: false,
+        };
+    }
+
+    var importedScale = distinctAcross.length === 1 ? distinctAcross[0] : null;
+    return {
+        ok: true,
+        reason: null,
+        problems: [],
+        importedScale: importedScale,
+        currentScale: current,
+        needsPrompt: importedScale !== null && !projectScale.isSameScale(importedScale, current),
+    };
+}
+
+/**
+ * 评估结果 → 一条可定位的提示文案（整批拒绝时用）。
+ *
+ * @param {ReturnType<typeof assessImportScales>} assessment
+ * @returns {string} 空串表示没有需要报告的问题
+ */
+function describeScaleProblems(assessment) {
+    if (!assessment || assessment.ok || !assessment.problems.length) return '';
+    var head = assessment.reason === 'variant_scale_invalid'
+        ? '导入被拒绝：变体倍率必须是有限的正数（零、负值、非数、无穷与下溢到零都会被模组拒绝）'
+        : '导入被拒绝：同一批内容的变体倍率不一致，请先统一目标倍率';
+    var shown = assessment.problems.slice(0, 6).map(function (p) {
+        var value = p.value !== undefined ? p.value : p.scale;
+        return p.path + ' = ' + String(value);
+    });
+    var suffix = assessment.problems.length > shown.length
+        ? '；等 ' + assessment.problems.length + ' 处'
+        : '';
+    return head + '：' + shown.join('；') + suffix;
+}
+
+/**
+ * 删除导入定义里各变体自带的 scale（把倍率收敛到 config.scale 之后调用）。
+ *
+ * @param {Object} partConfig
+ * @returns {number} 删除的条目数
+ */
+function stripVariantScales(partConfig) {
+    var variants = partConfig && partConfig.variants;
+    var removed = 0;
+    if (!isObject(variants)) return removed;
+    Object.keys(variants).forEach(function (name) {
+        var variant = variants[name];
+        if (isObject(variant) && hasOwn(variant, 'scale')) {
+            delete variant.scale;
+            removed++;
+        }
+    });
+    return removed;
+}
+
 module.exports = {
     planImports: planImports,
     resolvePlan: resolvePlan,
+    collectVariantScales: collectVariantScales,
+    assessImportScales: assessImportScales,
+    describeScaleProblems: describeScaleProblems,
+    stripVariantScales: stripVariantScales,
 };

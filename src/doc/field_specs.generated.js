@@ -3,7 +3,7 @@
 /**
  * 本文件由 scripts/gen-field-specs.js 自动生成，不要手工编辑。
  * 数据源：src/builtin/builtin/machine_max/docs/en_us/schemas
- * 上游快照：Machine-Max@64451dcd
+ * 上游快照：Machine-Max@9ff7d59c
  * 重新生成：node scripts/gen-field-specs.js
  * 漂移检查：node scripts/gen-field-specs.js --check
  */
@@ -12,9 +12,9 @@ const PROVENANCE = {
     "generator_version": 1,
     "source_locale": "en_us",
     "source_root": "src/builtin/builtin/machine_max/docs/en_us/schemas",
-    "source_revision": "64451dcd",
+    "source_revision": "9ff7d59c",
     "source_files": 88,
-    "source_sha256": "9671a38a4ccc1b892012c071c50e74fc3dafad83f1780d46d421466b4afd7f84",
+    "source_sha256": "6408d1f762d8778e395fbe25e467a04e8195133dc24016feb56a28cc7118c151",
     "generated_from": "machine_max builtin JSON Schema"
 };
 
@@ -78,6 +78,11 @@ const SPECS = {
                 "type": "string",
                 "references": "resource",
                 "required": true
+            },
+            "scale": {
+                "type": "number",
+                "integer": false,
+                "exclusiveMinimum": 0
             },
             "textures": {
                 "oneOf": [
@@ -1676,6 +1681,9 @@ const SPECS = {
                     "type": "string",
                     "required": true,
                     "references": "locator"
+                },
+                "follow_animation": {
+                    "type": "boolean"
                 }
             },
             "required": [
@@ -1739,7 +1747,8 @@ const SPECS = {
                     "type": "object",
                     "additionalProperties": {
                         "type": "number",
-                        "integer": false
+                        "integer": false,
+                        "exclusiveMinimum": 0
                     }
                 }
             },
@@ -1793,7 +1802,8 @@ const SPECS = {
                     "type": "object",
                     "additionalProperties": {
                         "type": "number",
-                        "integer": false
+                        "integer": false,
+                        "exclusiveMinimum": 0
                     }
                 }
             },

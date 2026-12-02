@@ -40,6 +40,7 @@ const path = require('path');
 const { createLogger } = require('../utils/logger.js');
 const fileWriter = require('../utils/file_writer.js');
 const contentPack = require('../core/content_pack.js');
+const projectScale = require('../core/project_scale.js');
 const { assertSafePartIds } = require('./safe_part_ids.js');
 
 /** 模块日志 */
@@ -228,8 +229,12 @@ function walkAndInject(currentDir, nsDir, typeName, schemaMap, recipeSchemaMap, 
  * @param {string} exportDir - 用户选择的导出根目录
  * @param {string} packFolderName - 包文件夹名称
  * @returns {{ parts: number, connectors: number, subsystems: number, materials: number, langs: number }}
+ * @throws {Error} partId 不安全，或 config.scale 不是有限正数（两者都在写盘前拦下）
  */
 function executeExport(config, packMeta, exportDir, packFolderName) {
+    // 工程缩放会写进每个变体的 scale：非法值在模组侧会让整份零件定义解码失败，
+    // 因此和 partId 一样在任何 mkdir / writeFile 之前拦下，不留半个包。
+    projectScale.resolveScale(config);
     // 任何 mkdir / writeFile 之前先拦下不安全 partId（docs/13 §4.3）
     assertSafePartIds(config);
 

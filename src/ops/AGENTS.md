@@ -11,7 +11,7 @@
 
 ```
 src/ops/
-├── index.js      # 30 个动作的聚合导出
+├── index.js      # 31 个动作的聚合导出
 ├── field.js      # setField + 字段级副作用（start_bone / bone / locator / subsystem.type）
 ├── part.js       # createPart / deletePart / importPart / setPartIcons
 ├── variant.js    # createVariant / deleteVariant / importVariant / setVariantTags
@@ -19,6 +19,7 @@ src/ops/
 ├── subsystem.js  # createSubsystem / deleteSubsystem / importSubsystem / renameSubsystem
 ├── element.js    # mark*/rename*/bindMarker/removeNode/addInstance/clearElementMarker
 ├── pack.js       # setContentPack / setContentPackPath / updatePackMeta / updateDependencyPaths
+├── project.js    # setProjectScale（工程级导出倍率 config.scale）
 └── session.js    # setActive（只改 _uiState，不进撤销栈）
 ```
 

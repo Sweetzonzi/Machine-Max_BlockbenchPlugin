@@ -55,6 +55,13 @@ function validateRange(spec, value, path) {
     if (typeof spec.maximum === 'number' && value > spec.maximum) {
         errors.push(makeError(path, 'out_of_range', '<= ' + spec.maximum, value));
     }
+    // 开区间：等号也算越界（variant.scale 用 exclusiveMinimum: 0 表达「严格大于零」）
+    if (typeof spec.exclusiveMinimum === 'number' && value <= spec.exclusiveMinimum) {
+        errors.push(makeError(path, 'out_of_range', '> ' + spec.exclusiveMinimum, value));
+    }
+    if (typeof spec.exclusiveMaximum === 'number' && value >= spec.exclusiveMaximum) {
+        errors.push(makeError(path, 'out_of_range', '< ' + spec.exclusiveMaximum, value));
+    }
     return errors;
 }
 

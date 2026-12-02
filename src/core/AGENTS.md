@@ -10,6 +10,7 @@
 src/core/
 ├── config.js              # 工厂函数 + 迁移引擎 + 旧占位归一化（433行）
 ├── config_defaults.js     # @deprecated 默认值快照（88行，无引用）
+├── project_scale.js       # 工程级缩放 config.scale：缺省 1.0 / float32 合法性 / 导出解析
 ├── content_pack.js        # 内容包目录 I/O：meta.json + 定义文件读取（548行）
 ├── content_pack_manager.js # 内置包 + 依赖包 + 当前包的合并视图（只读）
 ├── builtin_lang.js        # 内置包 lang 词条只读视图（构建注入 __BUILTIN_LANG__）

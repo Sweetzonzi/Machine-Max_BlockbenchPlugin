@@ -178,8 +178,10 @@ var SUBSYSTEM_TYPES = [
         displayName: '灯光',
         category: 'utility',
         dynamicFields: [
-            { field: 'definition', label: '型号定义',   editor: 'definition_selector', required: true,  defaultValue: '' },
-            { field: 'locator',    label: '光源定位器', editor: 'locator_selector',    required: true,  defaultValue: '' },
+            { field: 'definition',       label: '型号定义',   editor: 'definition_selector', required: true,  defaultValue: '' },
+            { field: 'locator',          label: '光源定位器', editor: 'locator_selector',    required: true,  defaultValue: '' },
+            // 可选：缺省 false 时只随刚体运动；true 时按画出来的那一帧骨骼采样
+            { field: 'follow_animation', label: '跟随骨骼动画', editor: 'boolean_toggle', required: false, defaultValue: false },
         ],
     },
     {

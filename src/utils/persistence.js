@@ -299,6 +299,7 @@ function saveConfig() {
                 config: {
                     $schema_version: config.$schema_version,
                     parts: config.parts,
+                    scale: config.scale,
                     _uiState: config._uiState,
                     contentPackPath: config.contentPackPath,
                     dependencyPaths: config.dependencyPaths,
