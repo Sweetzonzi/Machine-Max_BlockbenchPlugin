@@ -69,9 +69,34 @@ function makeTexture({ layered = false } = {}) {
 
 afterEach(() => {
     delete global.TextureLayer;
+    delete global.Canvas;
 });
 
 describe('services/aging_texture_preview', () => {
+    test('截图排除其他可见的阶段叠层，并在异常后恢复', () => {
+        const { texture, map } = makeTexture();
+        const uniforms = { t0: { value: 'old-wear' }, t1: { value: 'old-paint' }, t2: { value: null } };
+        global.Canvas = { layered_material: { uniforms } };
+        expect(() => preview.withOnlyPreviewTexture(texture, () => {
+            expect([uniforms.t0.value, uniforms.t1.value, uniforms.t2.value]).toEqual([map, null, null]);
+            throw new Error('render failed');
+        })).toThrow('render failed');
+        expect([uniforms.t0.value, uniforms.t1.value, uniforms.t2.value]).toEqual(['old-wear', 'old-paint', null]);
+    });
+    test('未绑定替换涂装可用独立底色预览，截图后恢复实际贴图', () => {
+        global.TextureLayer = FakeTextureLayer;
+        const { texture, originalLayer, pixels } = makeTexture({ layered: true });
+        const layers = texture.layers;
+        const baseData = new Uint8ClampedArray([0, 0, 0, 0]);
+        preview.withOverlayLayers([{ texture, baseData, width: 1, height: 1 }], () => {
+            expect(texture.layers).toHaveLength(1);
+            expect(texture.layers[0]).not.toBe(originalLayer);
+            expect(texture.ctx.pixels).toEqual(baseData);
+        });
+        expect(texture.layers).toBe(layers);
+        expect(texture.layers).toEqual([originalLayer]);
+        expect(texture.ctx.pixels).toEqual(pixels);
+    });
     test('未启用图层时临时建立底图与做旧层，截图后恢复画布和图层状态', () => {
         global.TextureLayer = FakeTextureLayer;
         const { texture, map, pixels } = makeTexture();

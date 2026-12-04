@@ -61,6 +61,24 @@ function restoreTexture(snapshot) {
     }
 }
 
+function withOnlyPreviewTexture(texture, render) {
+    // The single-texture viewport may already be displaying other layered stage textures.
+    var material = typeof Canvas !== 'undefined' && Canvas && Canvas.layered_material;
+    var uniforms = material && material.uniforms;
+    if (!uniforms || !uniforms.t0 || !uniforms.t1 || !uniforms.t2 || !texture.getOwnMaterial) return render();
+    var map = texture.getOwnMaterial().map;
+    if (!map) return render();
+    var slots = [uniforms.t0, uniforms.t1, uniforms.t2];
+    var old = slots.map(function (slot) { return slot.value; });
+    try {
+        slots[0].value = map;
+        slots[1].value = slots[2].value = null;
+        return render();
+    } finally {
+        slots.forEach(function (slot, index) { slot.value = old[index]; });
+    }
+}
+
 function withOverlayLayers(overlays, render) {
     var list = Array.isArray(overlays) ? overlays.filter(Boolean) : [];
     if (!list.length) throw new Error('没有可用于模型预览的源涂装');
@@ -75,18 +93,21 @@ function withOverlayLayers(overlays, render) {
             var height = Number(overlay.height);
             if (!Number.isInteger(width) || !Number.isInteger(height)
                 || width !== texture.canvas.width || height !== texture.canvas.height
-                || !overlay.data || overlay.data.length !== width * height * 4) {
+                || (!overlay.data && !overlay.baseData)
+                || (overlay.data && overlay.data.length !== width * height * 4)
+                || (overlay.baseData && overlay.baseData.length !== width * height * 4)) {
                 throw new Error('做旧阶段尺寸与源涂装不一致');
             }
 
             var snapshot = snapshotTexture(texture);
             snapshots.push(snapshot);
-            if (!snapshot.layersEnabled) {
-                var baseLayer = createLayer(texture, '预览底图', snapshot.pixels.data, width, height);
+            if (overlay.baseData || !snapshot.layersEnabled) {
+                if (overlay.baseData) texture.layers = [];
+                var baseLayer = createLayer(texture, '预览底图', overlay.baseData || snapshot.pixels.data, width, height);
                 texture.layers.push(baseLayer);
                 texture.layers_enabled = true;
             }
-            texture.layers.push(createLayer(texture, '做旧模型预览', overlay.data, width, height));
+            if (overlay.data) texture.layers.push(createLayer(texture, '做旧模型预览', overlay.data, width, height));
             texture.updateLayerChanges();
             if (typeof texture.getOwnMaterial === 'function') {
                 var material = texture.getOwnMaterial();
@@ -112,4 +133,5 @@ function withOverlayLayers(overlays, render) {
 
 module.exports = {
     withOverlayLayers: withOverlayLayers,
+    withOnlyPreviewTexture: withOnlyPreviewTexture,
 };

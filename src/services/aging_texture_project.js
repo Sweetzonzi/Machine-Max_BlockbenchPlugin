@@ -98,7 +98,7 @@ function imageDataOf(texture) {
     return texture.ctx.getImageData(0, 0, texture.canvas.width, texture.canvas.height);
 }
 
-function analyzeTargets(sources) {
+function analyzeTargets(sources, writeMode) {
     var manifest = cloneManifest(getManifest());
     var textures = (Project && Project !== 0 && Array.isArray(Project.textures)) ? Project.textures : [];
     var reservedNames = {};
@@ -115,7 +115,8 @@ function analyzeTargets(sources) {
         var outputs = sourceRecord && isObject(sourceRecord.outputs) ? sourceRecord.outputs : {};
         for (var stage = 1; stage <= STAGE_COUNT; stage++) {
             var name = stageName(source.name, stage);
-            var lowerName = name.toLowerCase();
+            var folder = String(source.folder || '').replace(/\\/g, '/').toLowerCase();
+            var lowerName = folder + '/' + name.toLowerCase();
             if (reservedNames[lowerName]) {
                 conflicts.push('多张源涂装会生成同名贴图: ' + name);
                 continue;
@@ -125,29 +126,32 @@ function analyzeTargets(sources) {
             var previous = outputs[String(stage)];
             var existing = previous && previous.uuid ? textureByUuid(previous.uuid) : null;
             var sameName = textures.find(function (texture) {
-                return texture && String(texture.name || '').toLowerCase() === lowerName;
+                return texture && texture !== existing
+                    && String(texture.folder || '').replace(/\\/g, '/').toLowerCase() === folder
+                    && String(texture.name || '').replace(/\.png$/i, '').toLowerCase() === name.toLowerCase();
             }) || null;
             if (sameName && sameName !== existing) {
                 conflicts.push('贴图列表中已有同名纹理，未确认其为生成结果: ' + name);
                 continue;
             }
-            if (previous && previous.uuid && !existing && sameName) {
-                conflicts.push('做旧记录指向的纹理已不存在，但同名纹理被其他资源占用: ' + name);
-                continue;
-            }
-
             var isModified = false;
+            var currentHash = null;
+            var pixelModified = false;
             if (existing) {
                 try {
                     var current = imageDataOf(existing);
-                    var currentHash = hashPixels(current.data, current.width, current.height);
-                    isModified = current.width !== Number(previous.width)
+                    if (writeMode === 'overlay' && (current.width !== Number(source.width) || current.height !== Number(source.height))) {
+                        conflicts.push('阶段贴图尺寸不一致，不能叠加: ' + name);
+                    }
+                    currentHash = hashPixels(current.data, current.width, current.height);
+                    pixelModified = previous.retainsManualEdits === true || current.width !== Number(previous.width)
                         || current.height !== Number(previous.height)
-                        || existing.name !== name
                         || !previous.baselineHash
                         || currentHash !== previous.baselineHash;
+                    isModified = pixelModified || existing.name !== name;
                 } catch (e) {
                     isModified = true;
+                    if (writeMode === 'overlay') conflicts.push('无法读取已有阶段贴图: ' + name);
                 }
             }
             if (isModified) modified.push({ source: source, stage: stage, texture: existing, name: name });
@@ -158,6 +162,10 @@ function analyzeTargets(sources) {
                 previous: previous || null,
                 existing: existing,
                 modified: isModified,
+                pixelModified: pixelModified,
+                currentHash: currentHash,
+                existingName: existing && existing.name,
+                existingFolder: existing && existing.folder,
             });
         }
     });
@@ -165,7 +173,61 @@ function analyzeTargets(sources) {
     return { plans: plans, modified: modified, conflicts: conflicts };
 }
 
-function imageDataForCanvas(texture, stage, width, height) {
+function assertCurrentAnalysis(expected, actual) {
+    if (!expected) return;
+    if (expected.plans.length !== actual.plans.length || actual.plans.some(function (plan, index) {
+        var prior = expected.plans[index];
+        return plan.source.uuid !== prior.source.uuid || plan.stage !== prior.stage || plan.name !== prior.name
+            || plan.source.folder !== prior.source.folder || plan.existing !== prior.existing
+            || plan.currentHash !== prior.currentHash || plan.modified !== prior.modified
+            || plan.existingName !== prior.existingName || plan.existingFolder !== prior.existingFolder;
+    })) throw new Error('阶段贴图在预览期间有变化，请重新生成预览。');
+}
+
+function resolveResultPlans(results, analysis) {
+    var lookup = new Map(analysis.plans.map(function (plan) { return [plan.source.uuid + ':' + plan.stage, plan]; }));
+    var resultPlans = [];
+    results.forEach(function (result) {
+        if (!Array.isArray(result.stages) || result.stages.length !== STAGE_COUNT) throw new Error('做旧结果阶段不完整');
+        result.stages.forEach(function (stage) {
+            var key = result.sourceUuid + ':' + stage.stage;
+            var plan = lookup.get(key);
+            if (!plan || !stage.data || stage.data.length !== result.width * result.height * 4) {
+                throw new Error('无效的阶段贴图: ' + stage.stage);
+            }
+            lookup.delete(key);
+            resultPlans.push({ plan: plan, stage: stage });
+        });
+    });
+    if (lookup.size) throw new Error('做旧结果未涵盖全部阶段');
+    return resultPlans;
+}
+
+function composeOverlayInPlace(results, analysis) {
+    if (analysis.conflicts.length) throw new Error(analysis.conflicts.join('\n'));
+    var resultPlans = resolveResultPlans(results, analysis);
+    resultPlans.forEach(function (entry) {
+        var plan = entry.plan;
+        if (!plan.existing) return;
+        var old = imageDataOf(plan.existing);
+        if (old.width !== Number(plan.source.width) || old.height !== Number(plan.source.height)
+            || hashPixels(old.data, old.width, old.height) !== plan.currentHash) {
+            throw new Error('已有阶段贴图发生变化，请重新生成预览: ' + plan.name);
+        }
+        var data = entry.stage.data;
+        var covered = 0;
+        for (var i = 0; i < data.length; i += 4) {
+            if (data[i + 3] === 0) {
+                for (var channel = 0; channel < 4; channel++) data[i + channel] = old.data[i + channel];
+            }
+            if (data[i + 3]) covered++;
+        }
+        entry.stage.coveredPixels = covered;
+    });
+    return results;
+}
+
+function imageDataForCanvas(texture, stage, width, height, previousLayerId) {
     texture.canvas.width = width;
     texture.canvas.height = height;
     texture.ctx = texture.canvas.getContext('2d', { willReadFrequently: true });
@@ -173,8 +235,28 @@ function imageDataForCanvas(texture, stage, width, height) {
     texture.height = height;
     var image = texture.ctx.createImageData(width, height);
     image.data.set(stage.data);
-    texture.ctx.putImageData(image, 0, 0);
+    var resultLayer = null;
+    if (texture.layers_enabled && Array.isArray(texture.layers) && typeof TextureLayer !== 'undefined') {
+        var visible = texture.layers.filter(function (layer) { return layer.visible !== false; });
+        if (visible.length === 1 && visible[0].uuid === previousLayerId) {
+            resultLayer = visible[0];
+        } else {
+            texture.layers.forEach(function (layer) { layer.visible = false; });
+            resultLayer = new TextureLayer({ name: '做旧合成结果' }, texture);
+            texture.layers.push(resultLayer);
+        }
+        resultLayer.offset[0] = resultLayer.offset[1] = 0;
+        resultLayer.scale[0] = resultLayer.scale[1] = 1;
+        resultLayer.opacity = 100;
+        resultLayer.blend_mode = 'default';
+        resultLayer.setSize(width, height);
+        resultLayer.ctx.putImageData(image, 0, 0);
+        texture.selected_layer = resultLayer;
+    } else {
+        texture.ctx.putImageData(image, 0, 0);
+    }
     texture.updateChangesAfterEdit();
+    return resultLayer && resultLayer.uuid;
 }
 
 function commitGeneratedTextures(results, options) {
@@ -188,11 +270,15 @@ function commitGeneratedTextures(results, options) {
             height: result.height,
         };
     });
-    var analysis = analyzeTargets(sources);
+    var writeMode = options.writeMode;
+    var analysis = analyzeTargets(sources, writeMode);
     if (analysis.conflicts.length) throw new Error(analysis.conflicts.join('\n'));
+    assertCurrentAnalysis(options.expectedAnalysis, analysis);
     if (analysis.modified.length && options.allowOverwriteModified !== true) {
         throw new Error('部分阶段贴图已被手绘修改，须显式确认后才能覆盖');
     }
+    resolveResultPlans(results, analysis);
+    if (writeMode === 'overlay' && !options.precomposed) composeOverlayInPlace(results, analysis);
 
     var layered = typeof Format !== 'undefined' && Format && (Format.single_texture || Format.single_texture_default);
     var planByKey = {};
@@ -230,7 +316,8 @@ function commitGeneratedTextures(results, options) {
                     texture.name = plan.name;
                     texture.folder = result.sourceFolder || '';
                 }
-                imageDataForCanvas(texture, stage, result.width, result.height);
+                var paintLayerId = imageDataForCanvas(texture, stage, result.width, result.height,
+                    plan.previous && plan.previous.paintLayerId);
                 if (!plan.existing) texture.add(false);
                 affected.push(texture);
                 outputs[String(stage.stage)] = {
@@ -240,6 +327,8 @@ function commitGeneratedTextures(results, options) {
                     height: result.height,
                     baselineHash: hashPixels(stage.data, result.width, result.height),
                 };
+                if (paintLayerId) outputs[String(stage.stage)].paintLayerId = paintLayerId;
+                if (writeMode === 'overlay' && plan.pixelModified) outputs[String(stage.stage)].retainsManualEdits = true;
             });
             manifest.sources[result.sourceUuid] = {
                 sourceName: result.sourceName,
@@ -250,6 +339,7 @@ function commitGeneratedTextures(results, options) {
                 outputs: outputs,
             };
         });
+        if (options.recipe) manifest.lastRecipe = JSON.parse(JSON.stringify(options.recipe));
         Project[PROPERTY_NAME] = manifest;
         if (undoStarted && typeof Undo.finishEdit === 'function') {
             var afterAspects = { textures: affected, bitmap: true };
@@ -279,26 +369,26 @@ function commitGeneratedTextures(results, options) {
 
 function collectGeneratedSources() {
     var manifest = getManifest();
-    return Object.keys(manifest.sources).map(function (sourceUuid) {
+    var textures = new Map((Project.textures || []).filter(Boolean).map(function (texture) {
+        return [texture.uuid, texture];
+    }));
+    var sources = [];
+    Object.keys(manifest.sources).forEach(function (sourceUuid) {
         var record = manifest.sources[sourceUuid];
-        var sourceTexture = textureByUuid(sourceUuid);
-        return {
+        var outputs = record.outputs || {};
+        var stages = Array.from({ length: STAGE_COUNT }, function (_, index) {
+            var output = outputs[String(index + 1)];
+            var texture = output && textures.get(output.uuid);
+            return texture ? { texture: texture, output: output } : null;
+        });
+        if (!stages.some(Boolean)) return;
+        sources.push({
             sourceUuid: sourceUuid,
-            sourceName: sourceTexture ? sourceTexture.name : record.sourceName,
-            sourceFolder: sourceTexture ? sourceTexture.folder : record.sourceFolder,
-            outputs: record.outputs || {},
-        };
+            sourceName: record.sourceName,
+            stages: stages,
+        });
     });
-}
-
-function inspectOutput(source, stage) {
-    var manifest = getManifest();
-    var record = manifest.sources[source.sourceUuid];
-    var output = record && record.outputs ? record.outputs[String(stage)] : null;
-    if (!output || !output.uuid) return null;
-    var texture = textureByUuid(output.uuid);
-    if (!texture) return null;
-    return { source: source, stage: stage, texture: texture, output: output };
+    return sources;
 }
 
 module.exports = {
@@ -311,9 +401,10 @@ module.exports = {
     hashPixels: hashPixels,
     stageName: stageName,
     analyzeTargets: analyzeTargets,
+    assertCurrentAnalysis: assertCurrentAnalysis,
+    composeOverlayInPlace: composeOverlayInPlace,
     commitGeneratedTextures: commitGeneratedTextures,
     collectGeneratedSources: collectGeneratedSources,
-    inspectOutput: inspectOutput,
     _internals: {
         emptyManifest: emptyManifest,
         cloneManifest: cloneManifest,

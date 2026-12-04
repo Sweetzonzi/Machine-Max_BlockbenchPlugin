@@ -126,6 +126,23 @@ function covered(stage) {
 }
 
 describe('services/aging_texture_generator', () => {
+    test('源图 Alpha 范围不修改底色，同步与异步逐像素一致', async () => {
+        const surface = makeNodeSurface(4, 2);
+        const source = makeSource('green', 'green.png', 4, 2, [42, 121, 66]);
+        const scopeMask = new Uint8Array([1, 0, 0, 1, 0, 0, 0, 0]);
+        const settings = { seed: 'mask', weatheringStrength: 1, scopeMask };
+        const plain = generator.generateAgingStages([source], surface, { ...settings, scopeMask: null });
+        const masked = generator.generateAgingStages([source], surface, settings);
+        const asyncMasked = await generator.generateAgingStagesAsync([source], surface, settings);
+        expect(masked).toEqual(asyncMasked);
+        for (let index = 0; index < 8; index++) {
+            const offset = index * 4;
+            const pixel = masked[0].stages[15].data.slice(offset, offset + 4);
+            expect(pixel).toEqual(scopeMask[index] ? plain[0].stages[15].data.slice(offset, offset + 4) : new Uint8ClampedArray(4));
+        }
+        expect(() => generator.generateAgingStages([source], surface, { ...settings, scopeMask: new Uint8Array(8) })).toThrow('没有可做旧的像素');
+        expect(() => generator.generateAgingStages([{ ...source, width: 2, height: 4 }], surface, settings)).toThrow('尺寸不一致');
+    });
     test('相同 seed 逐像素确定，多涂装共享 alpha 损伤位置但保留各自颜色', () => {
         const width = 32;
         const height = 24;

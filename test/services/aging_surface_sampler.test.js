@@ -39,6 +39,41 @@ afterEach(() => {
 });
 
 describe('services/aging_surface_sampler', () => {
+    test('显隐分区只有可见 Cube 生成节点，共 UV 时不由后采样的隐藏面覆盖', () => {
+        global.THREE = { Vector3, Matrix3: class { getNormalMatrix() { return {}; } } };
+        const texture = { uuid: 'green', width: 4, height: 2, getUVWidth: () => 4, getUVHeight: () => 2 };
+        const makeCube = (name, start, end, worldOffset, visibility, parent) => ({
+            type: 'cube', name, visibility,
+            mesh: { visible: visibility, parent, matrixWorld: { transform(point) { point.x += worldOffset; } } },
+            faces: { north: {
+                direction: 'north', uv: [start, 0, end, 2], getTexture: () => texture,
+                UVToLocal: ([u, v]) => new Vector3(u, v, 0),
+            } },
+        });
+        const shown = makeCube('body', 0, 2, 0, true);
+        const hidden = makeCube('tires', 1, 4, 20, false);
+        const inherited = makeCube('lamp', 3, 4, 40, true, { visible: true, parent: { visible: false } });
+        global.Project = { textures: [texture], texture_width: 4, texture_height: 2 };
+        global.Cube = { all: [shown, hidden, inherited] };
+        global.Outliner = { elements: Cube.all };
+
+        const snapshot = sampler.captureVisibleCubes();
+        expect([...snapshot]).toEqual([shown]);
+        hidden.visibility = true;
+        hidden.mesh.visible = true;
+        expect([...sampler.captureVisibleCubes()]).toEqual([shown, hidden]);
+
+        const all = sampler.buildSurfaceMap([texture]);
+        const visible = sampler.buildSurfaceMap([texture], [], snapshot);
+        expect(visible.bounds).toEqual(all.bounds);
+        expect(visible.medianPixelDensity).toBe(all.medianPixelDensity);
+        expect(visible.nodeCount).toBe(4);
+        expect(visible.visibilityOverlapTexels).toBe(2);
+        expect(visible.positions[3]).toBe(1.5);
+        expect(visible.mask[2]).toBe(0);
+        expect(visible.patches.slice(1).every((patch) => patch.grid === null)).toBe(true);
+        expect(() => sampler.buildSurfaceMap([texture], [], new Set())).toThrow('没有可见');
+    });
     test('UVToLocal 返回相对 Cube 原点的网格坐标，只经世界矩阵变换一次', () => {
         global.THREE = {
             Vector3,

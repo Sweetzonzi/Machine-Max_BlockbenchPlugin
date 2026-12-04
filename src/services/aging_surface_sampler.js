@@ -113,11 +113,24 @@ function uvResolution(texture, axis) {
     return isFinite(value) && value > 0 ? value : 16;
 }
 
-function collectUnsupportedSelectedFaces(sourceIds) {
+function isElementVisible(element) {
+    if (!element || element.visibility === false) return false;
+    for (var mesh = element.mesh; mesh; mesh = mesh.parent) {
+        if (mesh.visible === false) return false;
+    }
+    return true;
+}
+
+function captureVisibleCubes() {
+    return new Set((typeof Cube !== 'undefined' && Array.isArray(Cube.all) ? Cube.all : []).filter(isElementVisible));
+}
+
+function collectUnsupportedSelectedFaces(sourceIds, visibleOnly) {
     var unsupported = [];
     var elements = (typeof Outliner !== 'undefined' && Array.isArray(Outliner.elements)) ? Outliner.elements : [];
     elements.forEach(function (element) {
-        if (!element || element.type === 'cube' || !element.faces || typeof element.faces !== 'object') return;
+        if (!element || element.type === 'cube' || !element.faces || typeof element.faces !== 'object'
+            || (visibleOnly && !isElementVisible(element))) return;
         Object.keys(element.faces).forEach(function (key) {
             var face = element.faces[key];
             var texture = textureOf(face);
@@ -129,7 +142,7 @@ function collectUnsupportedSelectedFaces(sourceIds) {
     return unsupported;
 }
 
-function buildSurfaceMap(sourceTextures, excludedMaterials) {
+function buildSurfaceMap(sourceTextures, excludedMaterials, visibleCubes) {
     var sources = Array.isArray(sourceTextures) ? sourceTextures.filter(Boolean) : [];
     if (!sources.length) throw new Error('请至少选择一张源涂装');
     var width = Number(sources[0].width || (sources[0].canvas && sources[0].canvas.width));
@@ -158,7 +171,7 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
 
     var sourceIds = {};
     sources.forEach(function (texture) { sourceIds[texture.uuid] = true; });
-    var unsupported = collectUnsupportedSelectedFaces(sourceIds);
+    var unsupported = collectUnsupportedSelectedFaces(sourceIds, !!visibleCubes);
     if (unsupported.length) {
         throw new Error('所选贴图也用于非 Cube 几何，首版无法可靠采样：' + unsupported.slice(0, 5).join('、'));
     }
@@ -170,20 +183,21 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
     var eligibleFaceCount = 0;
     var mappedSourceIds = {};
     cubeList.forEach(function (cube, cubeIndex) {
+        var inScope = !visibleCubes || visibleCubes.has(cube);
         Object.keys(cube.faces || {}).forEach(function (key) {
             var face = cube.faces[key];
             if (!face || face.enabled === false) return;
             var faceTexture = textureOf(face);
             var faceTextureId = textureUuid(faceTexture);
             if (typeof face.UVToLocal !== 'function' || !Array.isArray(face.uv) || face.uv.length < 4) {
-                if (sourceIds[faceTextureId]) {
+                if (inScope && sourceIds[faceTextureId]) {
                     throw new Error('Cube 面缺少 UV 到模型坐标的映射接口: ' + (cube.name || '?') + ' / ' + key);
                 }
                 return;
             }
             var isExcluded = !!excluded[String(face.material_name || '').trim()];
             var selected = !!sourceIds[faceTextureId];
-            if (selected && !isExcluded) {
+            if (selected && !isExcluded && inScope) {
                 mappedSourceIds[faceTextureId] = true;
                 eligibleFaceCount++;
             }
@@ -195,12 +209,14 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
                 key: key,
                 selected: selected,
                 excluded: isExcluded,
-                eligible: selected && !isExcluded,
+                inScope: inScope,
+                eligible: selected && !isExcluded && inScope,
             });
         });
     });
 
     if (!eligibleFaceCount) {
+        if (visibleCubes) throw new Error('没有可见且参与做旧的 Cube 面，请检查模型树显隐、贴图和材质排除。');
         throw new Error('没有找到绑定到所选源涂装的 Cube 面。至少选择一张当前用于模型面的贴图；其余替换涂装可以尚未绑定。');
     }
 
@@ -315,6 +331,9 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
     var mappedTexels = 0;
     var duplicateTexels = 0;
     var overlapTexels = 0;
+    var visibilityOverlapTexels = 0;
+    var densityStride = Math.max(1, Math.ceil(count / 65536));
+    var referenceDensity = visibleCubes ? new Float64Array(Math.ceil(count / densityStride)) : null;
     var nextNode = 0;
     var plansByTexture = Object.create(null);
     plans.forEach(function (plan) {
@@ -329,11 +348,15 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
             plan.ySamples.forEach(function (ySample) {
                 plan.xSamples.forEach(function (xSample) {
                     var pixel = ySample.pixel * width + xSample.pixel;
-                    if (seenFaceMask[pixel] === 1) {
+                    var seen = seenFaceMask[pixel];
+                    if ((seen & 3) === 1) {
                         overlapTexels++;
-                        seenFaceMask[pixel] = 2;
-                    } else if (!seenFaceMask[pixel]) {
-                        seenFaceMask[pixel] = 1;
+                    }
+                    var side = plan.record.eligible ? 4 : (!plan.record.inScope ? 8 : 0);
+                    if (side && (seen & 12) !== 12 && ((seen | side) & 12) === 12) visibilityOverlapTexels++;
+                    seenFaceMask[pixel] = Math.min(2, (seen & 3) + 1) | (seen & 12) | side;
+                    if (referenceDensity && !plan.record.excluded && pixel % densityStride === 0) {
+                        referenceDensity[pixel / densityStride] = plan.pixelDensity;
                     }
                 });
             });
@@ -342,6 +365,18 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
 
     plans.forEach(function (plan) {
         var record = plan.record;
+        if (visibleCubes && record.selected && !record.excluded) {
+            // The extremal texel centers of an affine face are among its four corners.
+            [0, plan.width - 1].forEach(function (x) {
+                [0, plan.height - 1].forEach(function (y) {
+                    for (var axis = 0; axis < 3; axis++) {
+                        var coordinate = plan.origin[axis] + plan.stepU[axis] * x + plan.stepV[axis] * y;
+                        min[axis] = Math.min(min[axis], coordinate);
+                        max[axis] = Math.max(max[axis], coordinate);
+                    }
+                });
+            });
+        }
         var grid = null;
         var nodeStart = -1;
         if (record.eligible) {
@@ -373,10 +408,9 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
         var patchIndex = patches.length;
         patches.push(patch);
 
-        plan.ySamples.forEach(function (ySample, localY) {
+        if (record.eligible) plan.ySamples.forEach(function (ySample, localY) {
             plan.xSamples.forEach(function (xSample, localX) {
                 var index = ySample.pixel * width + xSample.pixel;
-                if (!record.eligible) return;
 
                 var point = [
                     patch.origin[0] + patch.stepU[0] * localX + patch.stepV[0] * localY,
@@ -422,7 +456,7 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
                     (1 - ySample.coordinate) * plan.faceHeight,
                 );
                 pixelDensity[index] = patch.pixelDensity;
-                for (var axis = 0; axis < 3; axis++) {
+                for (var axis = 0; !visibleCubes && axis < 3; axis++) {
                     min[axis] = Math.min(min[axis], point[axis]);
                     max[axis] = Math.max(max[axis], point[axis]);
                 }
@@ -461,8 +495,11 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
     if (!isFinite(min[0])) throw new Error('无法计算模型表面范围');
 
     var densitySamples = [];
-    var densityStride = Math.max(1, Math.ceil(count / 65536));
     for (var densityIndex = 0; densityIndex < count; densityIndex += densityStride) {
+        if (referenceDensity) {
+            if (referenceDensity[densityIndex / densityStride] > 0) densitySamples.push(referenceDensity[densityIndex / densityStride]);
+            continue;
+        }
         var winnerNode = outputWinnerNode[densityIndex];
         if (winnerNode >= 0) {
             var winnerPatch = patches[nodePatch[winnerNode]];
@@ -490,6 +527,7 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
         mappedTexels: mappedTexels,
         duplicateTexels: duplicateTexels,
         overlapTexels: overlapTexels,
+        visibilityOverlapTexels: visibilityOverlapTexels,
         faceCount: eligibleFaceCount,
         referenceTextureIds: Object.keys(mappedSourceIds),
         occlusionChecked: false,
@@ -499,6 +537,7 @@ function buildSurfaceMap(sourceTextures, excludedMaterials) {
 
 module.exports = {
     inspectProjectTextures: inspectProjectTextures,
+    captureVisibleCubes: captureVisibleCubes,
     buildSurfaceMap: buildSurfaceMap,
     _internals: {
         textureOf: textureOf,

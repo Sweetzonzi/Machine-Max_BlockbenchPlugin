@@ -235,14 +235,15 @@ function ridgeBandWidthFor(surface, settings) {
     return settings.paintLossSourceDensity > 0 ? 3 * referenceTexelModelSize(surface) : 0;
 }
 
-function makeTraversable(surface, referencePixels) {
+function makeTraversable(surface, referencePixels, scopeMask) {
     var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.patches);
     var count = hasNodes ? surface.nodeCount : surface.mask.length;
     var traversable = new Uint8Array(count);
     for (var node = 0; node < count; node++) {
         var pixelIndex = hasNodes ? surface.nodePixelIndex[node] : node;
         var pixelOffset = pixelIndex * 4;
-        traversable[node] = surface.mask[pixelIndex] && referencePixels[pixelOffset + 3] !== 0 ? 1 : 0;
+        traversable[node] = surface.mask[pixelIndex] && referencePixels[pixelOffset + 3] !== 0
+            && (!scopeMask || scopeMask[pixelIndex]) ? 1 : 0;
     }
     return traversable;
 }
@@ -323,7 +324,7 @@ function seedArrivals(seeds, traversable) {
 }
 
 function prepareDamageFields(surface, graph, fields, settings, referencePixels) {
-    var traversable = makeTraversable(surface, referencePixels);
+    var traversable = makeTraversable(surface, referencePixels, settings.scopeMask);
     var paintLossSeeds = makePaintLossSeeds(fields, settings.paintLossSourceDensity, traversable);
     var paintLossArrival = graph
         ? surfaceGraphService.computeArrivalTimes(surface, graph, paintLossSeeds,
@@ -339,7 +340,7 @@ function prepareDamageFields(surface, graph, fields, settings, referencePixels) 
 }
 
 async function prepareDamageFieldsAsync(surface, graph, fields, settings, referencePixels, shouldCancel, onProgress) {
-    var traversable = makeTraversable(surface, referencePixels);
+    var traversable = makeTraversable(surface, referencePixels, settings.scopeMask);
     var paintLossSeeds = makePaintLossSeeds(fields, settings.paintLossSourceDensity, traversable);
     var paintLossArrival = graph
         ? await surfaceGraphService.computeArrivalTimesAsync(surface, graph, paintLossSeeds,
@@ -358,9 +359,8 @@ async function prepareDamageFieldsAsync(surface, graph, fields, settings, refere
 
 function validateSources(sources, surface) {
     var list = sources || [];
-    var pixelCount = Number(surface.width) * Number(surface.height);
     list.forEach(function (source) {
-        if (!source || source.width * source.height !== pixelCount) {
+        if (!source || source.width !== Number(surface.width) || source.height !== Number(surface.height)) {
             throw new Error('源涂装尺寸与表面采样尺寸不一致');
         }
         if (!source.data || source.data.length !== source.width * source.height * 4) {
@@ -400,7 +400,7 @@ function generateStage(sourcePixels, surface, fields, settings, stage, damage, s
         if (hasNodes && surface.outputWinnerNode[pixelIndex] !== i) continue;
         var pixelOffset = pixelIndex * 4;
         var alpha = sourcePixels[pixelOffset + 3];
-        if ((!hasNodes && !surface.mask[i]) || alpha === 0) continue;
+        if ((!hasNodes && !surface.mask[i]) || alpha === 0 || (settings.scopeMask && !settings.scopeMask[pixelIndex])) continue;
 
         var originalR = sourcePixels[pixelOffset];
         var originalG = sourcePixels[pixelOffset + 1];
@@ -492,7 +492,7 @@ async function generateStageAsync(sourcePixels, surface, fields, settings, stage
     return { stage: stage, data: output, coveredPixels: coveredPixels };
 }
 
-function generateAgingStages(sources, surface, options) {
+function prepareGeneration(sources, surface, options) {
     options = options || {};
     if (!surface || !surface.mask || (!surface.positions && !surface.nodePixelIndex) || !surface.bounds) {
         throw new Error('缺少有效的模型表面采样数据');
@@ -504,18 +504,30 @@ function generateAgingStages(sources, surface, options) {
         corrosionSourceDensity: normalizedStrength(options.corrosionSourceDensity),
         diffusionSpeed: normalizedSpeed(options.diffusionSpeed),
         rustMaturationSpeed: normalizedSpeed(options.rustMaturationSpeed),
+        scopeMask: options.scopeMask || null,
     };
     if (!settings.weatheringStrength && !settings.paintLossSourceDensity && !settings.corrosionSourceDensity) {
         throw new Error('至少将一项做旧强度设为大于 0');
     }
 
     var sourceList = validateSources(sources, surface);
+    if (!sourceList.length) throw new Error('请至少选择一张源涂装');
+    if (settings.scopeMask && settings.scopeMask.length !== surface.mask.length) throw new Error('源贴图选区尺寸不符');
+    if (!surface.mask.some(function (mapped, index) {
+        return mapped && (!settings.scopeMask || settings.scopeMask[index])
+            && sourceList.some(function (source) { return source.data[index * 4 + 3] > 0; });
+    })) throw new Error('本轮范围没有可做旧的像素，请检查模型显隐和贴图透明范围。');
     var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.patches);
     if (surface.nodeCount > (surface.surfaceNodeLimit || 1048576)) {
         throw new Error('模型表面像素实例超过生成上限；请减少重叠 UV 面或降低贴图分辨率。');
     }
     var graph = hasNodes && (settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0)
         ? surfaceGraphService.buildSurfaceGraph(surface, ridgeBandWidthFor(surface, settings)) : null;
+    return { settings: settings, sourceList: sourceList, graph: graph };
+}
+
+function generateAgingStages(sources, surface, options) {
+    var { settings, sourceList, graph } = prepareGeneration(sources, surface, options);
     var fields = buildFields(surface, settings.seed, graph);
     var damage = settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0
         ? prepareDamageFields(surface, graph, fields, settings, sourceList[0].data)
@@ -539,29 +551,9 @@ function generateAgingStages(sources, surface, options) {
 
 async function generateAgingStagesAsync(sources, surface, options, onProgress) {
     options = options || {};
-    if (!surface || !surface.mask || (!surface.positions && !surface.nodePixelIndex) || !surface.bounds) {
-        throw new Error('缺少有效的模型表面采样数据');
-    }
-    var settings = {
-        seed: String(options.seed == null ? '0' : options.seed),
-        weatheringStrength: normalizedStrength(options.weatheringStrength),
-        paintLossSourceDensity: normalizedStrength(options.paintLossSourceDensity),
-        corrosionSourceDensity: normalizedStrength(options.corrosionSourceDensity),
-        diffusionSpeed: normalizedSpeed(options.diffusionSpeed),
-        rustMaturationSpeed: normalizedSpeed(options.rustMaturationSpeed),
-    };
-    if (!settings.weatheringStrength && !settings.paintLossSourceDensity && !settings.corrosionSourceDensity) {
-        throw new Error('至少将一项做旧强度设为大于 0');
-    }
-
-    var sourceList = validateSources(sources, surface);
-    var hasNodes = !!(surface.nodeCount && surface.nodePixelIndex && surface.patches);
-    if (surface.nodeCount > (surface.surfaceNodeLimit || 1048576)) {
-        throw new Error('模型表面像素实例超过生成上限；请减少重叠 UV 面或降低贴图分辨率。');
-    }
     var shouldCancel = typeof options.shouldCancel === 'function' ? options.shouldCancel : null;
-    var graph = hasNodes && (settings.paintLossSourceDensity > 0 || settings.corrosionSourceDensity > 0)
-        ? surfaceGraphService.buildSurfaceGraph(surface, ridgeBandWidthFor(surface, settings)) : null;
+    if (shouldCancel && shouldCancel()) throw new Error('做旧贴图生成已取消');
+    var { settings, sourceList, graph } = prepareGeneration(sources, surface, options);
     if (shouldCancel && shouldCancel()) throw new Error('做旧贴图生成已取消');
     var fields = await buildFieldsAsync(surface, settings.seed, graph, shouldCancel, function (value, message) {
         if (typeof onProgress === 'function') onProgress(0.02 + value * 0.18, message);

@@ -43,10 +43,125 @@ afterEach(() => {
     delete global.Blockbench;
     delete global.Undo;
     delete global.Texture;
+    delete global.TextureLayer;
     delete global.Format;
 });
 
 describe('services/aging_texture_project', () => {
+    test('已有 Paint 图层不会重绘覆盖合成结果，原手绘层仍可编辑', () => {
+        const canvas = makeCanvas();
+        const handLayer = { uuid: 'hand', visible: true };
+        const texture = { canvas, layers_enabled: true, layers: [handLayer], updateChangesAfterEdit() {
+            const visible = this.layers.filter((layer) => layer.visible !== false);
+            expect(visible).toHaveLength(1);
+            this.ctx.putImageData(visible[0].ctx.getImageData(0, 0, 1, 1));
+        } };
+        global.TextureLayer = class {
+            constructor() {
+                this.uuid = 'composed';
+                this.offset = [0, 0];
+                this.scale = [1, 1];
+                this.ctx = makeCanvas().getContext('2d');
+            }
+            setSize() {}
+        };
+        const pixels = new Uint8ClampedArray([23, 45, 67, 255]);
+        const layerId = projectService._internals.imageDataForCanvas(texture, { data: pixels }, 1, 1);
+        expect(layerId).toBe('composed');
+        expect(texture.layers).toHaveLength(2);
+        expect(texture.layers[0]).toBe(handLayer);
+        expect(handLayer.visible).toBe(false);
+        expect(texture.ctx.pixels).toEqual(pixels);
+        projectService._internals.imageDataForCanvas(texture, { data: new Uint8ClampedArray(4) }, 1, 1, layerId);
+        expect(texture.layers).toHaveLength(2);
+        expect(texture.ctx.pixels).toEqual(new Uint8ClampedArray(4));
+    });
+    test('同一目标连续分区叠加只保留 16 张图，透明处保留手绘，重合处后写覆盖', () => {
+        global.Project = { textures: [{ uuid: 'source-1', name: 'body.png', folder: 'vehicles' }] };
+        global.Texture = makeTextureClass();
+        const recipe = { seed: 'same-seed', paintLossEnabled: false, paintLossSourceDensity: 36 };
+        function run(pixels) {
+            const result = makeResults()[0];
+            result.width = pixels.length / 4;
+            result.stages.forEach((stage) => { stage.data = new Uint8ClampedArray(pixels); });
+            return [result];
+        }
+        const first = projectService.commitGeneratedTextures(run([100, 50, 0, 255, 0, 0, 0, 0, 50, 50, 50, 255]));
+        first.textures[0].ctx.pixels[1] = 200;
+        const second = run([0, 0, 0, 0, 20, 40, 60, 255, 90, 91, 92, 255]);
+        const input = { uuid: 'source-1', name: 'body.png', folder: 'vehicles', width: 3, height: 1 };
+        const analysis = projectService.analyzeTargets([input], 'overlay');
+        projectService.composeOverlayInPlace(second, analysis);
+        expect([...second[0].stages[0].data]).toEqual([100, 200, 0, 255, 20, 40, 60, 255, 90, 91, 92, 255]);
+        expect(second[0].stages[0].coveredPixels).toBe(3);
+        const updated = projectService.commitGeneratedTextures(second, {
+            writeMode: 'overlay', precomposed: true, expectedAnalysis: analysis, allowOverwriteModified: true, recipe,
+        });
+        expect(updated.textures.map((texture) => texture.uuid)).toEqual(first.textures.map((texture) => texture.uuid));
+        expect(Project.textures).toHaveLength(17);
+        expect([...updated.textures[0].ctx.pixels]).toEqual([...second[0].stages[0].data]);
+        expect(projectService.getManifest().lastRecipe).toEqual(recipe);
+        expect(projectService.analyzeTargets([input]).modified.map((item) => item.stage)).toEqual([1]);
+
+        expect(projectService.analyzeTargets([{ ...input, width: 1 }], 'overlay').conflicts).toHaveLength(16);
+        const beforeEdit = projectService.analyzeTargets([input], 'overlay');
+        updated.textures[0].ctx.pixels[0]++;
+        expect(() => projectService.commitGeneratedTextures(second, {
+            writeMode: 'overlay', precomposed: true, expectedAnalysis: beforeEdit, allowOverwriteModified: true,
+        })).toThrow('预览期间有变化');
+        projectService.commitGeneratedTextures(run([0, 0, 0, 0, 20, 40, 60, 255, 0, 0, 0, 0]), { allowOverwriteModified: true });
+        expect([...updated.textures[0].ctx.pixels]).toEqual([0, 0, 0, 0, 20, 40, 60, 255, 0, 0, 0, 0]);
+        expect(projectService.analyzeTargets([input]).modified).toHaveLength(0);
+    });
+    test('多套替换涂装连续批量叠加时各自保留上一轮分区', () => {
+        const green = { uuid: 'green', name: 'green.png', folder: 'vehicles', width: 2, height: 1 };
+        const desert = { ...green, uuid: 'desert', name: 'desert.png' };
+        global.Project = { textures: [green, desert] };
+        global.Texture = makeTextureClass();
+        const greenColors = [51, 95];
+        const desertColors = [119, 153];
+
+        function generateRegion(source, red, pixel) {
+            const result = makeResults()[0];
+            result.sourceUuid = source.uuid;
+            result.sourceName = source.name;
+            result.width = source.width;
+            result.stages.forEach((stage) => {
+                stage.data = new Uint8ClampedArray(8);
+                stage.data.set([red, stage.stage, 0, 255], pixel * 4);
+                stage.coveredPixels = 1;
+            });
+            return result;
+        }
+        const first = projectService.commitGeneratedTextures([
+            generateRegion(green, greenColors[0], 0), generateRegion(desert, desertColors[0], 0),
+        ], { writeMode: 'overlay' });
+        expect(first.created).toBe(32);
+        const firstManifest = projectService.getManifest();
+
+        // Choose the other paint as primary in the second round: output lookup must still use UUID.
+        const second = [generateRegion(desert, desertColors[1], 1), generateRegion(green, greenColors[1], 1)];
+        const analysis = projectService.analyzeTargets([desert, green], 'overlay');
+        projectService.composeOverlayInPlace(second, analysis);
+        const updated = projectService.commitGeneratedTextures(second, {
+            writeMode: 'overlay', precomposed: true, expectedAnalysis: analysis,
+        });
+        expect(updated.created).toBe(0);
+        expect(updated.updated).toBe(32);
+        expect(Project.textures).toHaveLength(34);
+        const manifest = projectService.getManifest();
+        for (const [source, colors] of [[green, greenColors], [desert, desertColors]]) {
+            const outputs = manifest.sources[source.uuid].outputs;
+            expect(Object.keys(outputs)).toHaveLength(16);
+            for (let stage = 1; stage <= 16; stage++) {
+                const uuid = outputs[stage].uuid;
+                expect(uuid).toBe(firstManifest.sources[source.uuid].outputs[stage].uuid);
+                const texture = Project.textures.find((item) => item.uuid === uuid);
+                expect([...texture.ctx.pixels]).toEqual([colors[0], stage, 0, 255, colors[1], stage, 0, 255]);
+            }
+        }
+    });
+
     test('手绘像素变化会被识别，普通同名贴图被当成冲突', () => {
         const pixels = new Uint8ClampedArray([20, 30, 40, 255]);
         const texture = {
@@ -140,7 +255,8 @@ describe('services/aging_texture_project', () => {
             cancelEdit() {},
         };
 
-        projectService.commitGeneratedTextures(makeResults(), { settings: { seed: 'undo-test' } });
+        const recipe = { seed: 'undo-test', corrosionEnabled: false, corrosionSourceDensity: 60 };
+        projectService.commitGeneratedTextures(makeResults(), { recipe });
 
         expect(Project.textures).toHaveLength(16);
         expect(Object.keys(Project[projectService.PROPERTY_NAME].sources)).toEqual(['source-1']);
@@ -149,8 +265,10 @@ describe('services/aging_texture_project', () => {
 
         Blockbench.dispatchEvent('load_undo_save', { save: undoSaves[0] });
         expect(Project[projectService.PROPERTY_NAME].sources).toEqual({});
+        expect(Project[projectService.PROPERTY_NAME].lastRecipe).toBeUndefined();
         Blockbench.dispatchEvent('load_undo_save', { save: undoSaves[1] });
         expect(Project[projectService.PROPERTY_NAME].sources['source-1']).toBeDefined();
+        expect(Project[projectService.PROPERTY_NAME].lastRecipe).toEqual(recipe);
     });
 });
 
