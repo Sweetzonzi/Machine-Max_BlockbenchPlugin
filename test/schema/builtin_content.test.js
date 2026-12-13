@@ -1,6 +1,6 @@
 'use strict';
 
-// 内置内容包同步回归：上游的 65 个子系统定义 / 29 个连接点 / 投射物顶层 schema。
+// 内置内容包同步回归：上游的 71 个子系统定义 / 29 个连接点 / 投射物顶层 schema 与产片 projectile 定义。
 // 只检查 vendored 快照，不依赖构建注入的 __BUILTIN_*__ 常量。
 
 const { describe, test, expect } = require('bun:test');
@@ -27,9 +27,9 @@ function walk(dir) {
 }
 
 describe('builtin 内容包同步', () => {
-    test('69 个子系统定义，含 warhead / basic_ai / coupler / joint_driver 与履带类型', () => {
+    test('71 个子系统定义，含 warhead / basic_ai / coupler / joint_driver 与履带类型', () => {
         const files = walk(SUB);
-        expect(files).toHaveLength(69);
+        expect(files).toHaveLength(71);
         expect(fs.existsSync(path.join(SUB, 'track_controller', 'track_controller_standard.json')))
             .toBe(true);
         expect(fs.existsSync(path.join(SUB, 'track_drive', 'track_drive_heavy.json')))
@@ -378,5 +378,45 @@ describe('builtin 内容包同步', () => {
             expect(JSON.stringify(dynamicDispatch)).toContain('dynamic/coupler_dynamic_attr.schema.json');
             expect(JSON.stringify(staticDispatch)).toContain('static/coupler_static_attr.schema.json');
         }
+    });
+
+    test('上游产片：材质/碰撞箱 spall 段与内置 projectile 定义已同步', () => {
+        // 内置 projectiles/ 目录随本轮快照首次进入插件（构建注入 __BUILTIN_PROJECTILES__）
+        const projectiles = fs.readdirSync(path.join(ROOT, 'projectiles'))
+            .filter((name) => name.endsWith('.json'))
+            .sort();
+        expect(projectiles).toEqual([
+            'machine_spall.json', 'steel_spall.json', 'steel_spall_heavy.json',
+        ]);
+
+        for (const locale of ['en_us', 'zh_cn']) {
+            // 材质 armor.spall：省略即不产片
+            const material = readJsonc(path.join(
+                ROOT, 'docs', locale, 'schemas', 'base', 'material_attr.schema.json'));
+            const spall = material.properties.armor.properties.spall;
+            expect(spall.properties.projectile).toBeTruthy();
+            expect(spall.properties.full_fragments_per_10_mm.minimum).toBe(0);
+            expect(spall.properties.start_ratio.default).toBe(0.85);
+            expect(spall.properties.full_ratio.default).toBe(2.0);
+            expect(spall.additionalProperties).toBe(false);
+
+            // 碰撞箱 overwrite.armor.spall：逐字段合并到材质上
+            const hitBox = readJsonc(path.join(
+                ROOT, 'docs', locale, 'schemas', 'part', 'subpart', 'hit_box',
+                'hit_box_attr.schema.json'));
+            const overwriteSpall = hitBox.properties.overwrite.properties.armor.properties.spall;
+            expect(Object.keys(overwriteSpall.properties))
+                .toEqual(['projectile', 'full_fragments_per_10_mm', 'start_ratio', 'full_ratio']);
+        }
+
+        // 轧制均质钢按 4 片 / 10 mm 产 machine_max:steel_spall
+        const rha = readJsonc(path.join(ROOT, 'materials', 'rha.json'));
+        expect(rha.armor.spall.projectile).toBe('machine_max:steel_spall');
+        expect(rha.armor.spall.full_fragments_per_10_mm).toBe(4);
+
+        // 标准靶架 / 靶板随内容一起同步
+        expect(fs.existsSync(path.join(ROOT, 'parts', 'prop', 'target_plate.json'))).toBe(true);
+        expect(fs.existsSync(path.join(ROOT, 'parts', 'prop', 'target_rack.json'))).toBe(true);
+        expect(fs.existsSync(path.join(ROOT, 'models', 'part', 'target.geo.json'))).toBe(true);
     });
 });

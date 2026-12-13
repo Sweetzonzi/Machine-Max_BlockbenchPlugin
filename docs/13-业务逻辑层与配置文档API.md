@@ -182,7 +182,18 @@ src/doc/field_specs.generated.js（含 provenance）
 
 ### 3.2 快照状态与类型真值
 
-**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **549** 个文件；来源标记为 **`4fecc6f7`**（88 份 en_us schema；内置 19 materials / 29 connectors / **69** subsystems / 7 control_groups；`sync-schemas --check`、`sync-builtin --check` 与 `gen-field-specs --check` 零漂移）。相对上一版快照（`9ff7d59c`）只变了中英各两份 `basic_ai` schema。
+**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **563** 个文件；来源标记为上游 HEAD **`13609c25`**（内置内容最后变动 `e5f7a6da`）。88 份 en_us schema；内置 **19 materials / 29 connectors / 69 subsystems / 7 control_groups / 3 projectiles**；`sync-schemas --check`、`sync-builtin --check` 与 `gen-field-specs --check` 零漂移。
+
+相对上一版快照（`4fecc6f7`）的上游改动（12 个提交，49 个文件）：
+
+- **板后崩落（产片）**：材质新增 `armor.spall`（`projectile` / `full_fragments_per_10_mm` / `start_ratio` 默认 0.85 / `full_ratio` 默认 2.0；整段省略、省略 `projectile` 或写哨兵 `machine_max:empty` 都表示不产片）；碰撞箱 `overwrite.armor.spall` 逐字段合并到材质，用来让同一材质的厚箱换用更重的破片。爆炸战斗部新增 `block_damage_factor`（单发地形破坏倍率）与 `spall_penetration_multiplier`（产片判定倍率 k）。实例侧只有 `hit_box.overwrite.armor.spall` 进 `field_specs`——`HitBoxCodec.overwrite` 是 `ANY` 透传，插件无需新增字段；材质段是定义数据，不进 `SPECS`。
+- **内置 `projectiles/` 首次出现**：`machine_spall` / `steel_spall` / `steel_spall_heavy` 三份定义，被 `rha` / `structural_steel` 等材质的 `spall.projectile` 引用。此前内置包只有四类定义，`content_pack_manager` 与 `projectile_manager` 的「内置包 → 依赖包 → 当前包」三层合并对投射物实际上只有后两层；本轮补上 `scripts/build.js` 的 `__BUILTIN_PROJECTILES__` 注入与 `builtin_pack.getBuiltinPack().projectiles`，弹种下拉与 MCP `list_defs(type='projectiles')` 才看得到它们。
+- **爆炸与尾迹粒子**：新增 `blast_sparks`、`rocket_launch_flash`、`rocket_launch_smoke`、`rocket_smoke_trail`、`missile_smoke_trail`，`blast_small` / `blast_medium` 调参；投射物 `visual` 口径随 `trail_particles`（飞行段跟随弹体）更新。插件不编辑投射物定义，无 UI 改动。
+- **变速箱换挡音改回 OGG 尺寸分档**：`gearbox` 型号定义删掉 `sounds.fmod`（bank + shift），改 `gear_up` / `gear_down` 的 `sound_id` + `range`。属型号静态属性，不进 `field_specs`。
+- **标准靶架 / 靶板**：新增 `parts/prop/target_plate.json`、`target_rack.json`、`models/part/target.geo.json` 与对应图标 / 贴图。
+- **schema 相对路径修复**（`b338a1c5`）：`parts/prop/*`、`subsystems/weapon_controller/*` 等的 `$schema` 少一层 `../`，已随快照修正。
+
+> 上一版溯源 **`4fecc6f7`**：快照 549 个文件（88 份 en_us schema；19 materials / 29 connectors / 69 subsystems / 7 control_groups），相对 `9ff7d59c` 只变了中英各两份 `basic_ai` schema。
 
 `9ff7d59c` 给实例可编辑字段加了两项：
 

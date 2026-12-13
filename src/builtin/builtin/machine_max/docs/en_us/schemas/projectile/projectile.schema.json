@@ -114,9 +114,8 @@
         "block_damage_factor": {
           "type": "number",
           "minimum": 0,
-          "maximum": 1,
           "default": 1.0,
-          "description": "Block damage factor (0~1). When penetrating a block, kinetic energy times this factor is compared against block durability to decide whether the block is actually destroyed; 0 = never destroys blocks."
+          "description": "Block damage factor. When penetrating a block, kinetic energy times this factor is compared against block durability to decide whether the block is actually destroyed; 0 = never destroys blocks, greater than 1 = plows through blocks more easily."
         },
         "stable_distance": {
           "type": "number",
@@ -159,6 +158,18 @@
               "base_impulse": { "type": "number", "description": "Normal-detonation impulse per unit frontal area at the reference radius. Required." },
               "near_radius": { "type": "number", "minimum": 0.1, "default": 3.0, "description": "Normal-detonation reference distance (m): the common reference point of the three base_* values and the near-field plateau radius." },
               "max_radius": { "type": "number", "minimum": 0.1, "description": "Normal-detonation hard cutoff radius (m), the ray travel endpoint. Required." },
+              "block_damage_factor": {
+                "type": "number",
+                "minimum": 0,
+                "default": 1.0,
+                "description": "Terrain destruction factor of this detonation (default 1.0, larger means a bigger crater). It multiplies only into the block threshold check, chained with the server settings explosion_block_damage_factor / explosion_terrain_damage_multiplier; it does not change damage to entities or sub-parts, impulse, penetration or front speed. Unrelated to the same-named entry under terminal, which is the projectile's own block-breaking factor on a direct impact."
+              },
+              "spall_penetration_multiplier": {
+                "type": "number",
+                "minimum": 0,
+                "default": 1.0,
+                "description": "Rear-face spall multiplier k of this detonation (default 1.0; 0 means this detonation produces no fragments). It scales only the relative penetration r = k * P_eff / A_eff used to decide armor spall: 2 means the same penetration is judged at twice its value, so a thick plate can spall while the real penetration stays unchanged and the blast does not punch through. Real penetration, projectile continuation, propagation, durability damage and impulse are unaffected; whether a material spalls at all is decided by its own armor.spall, this field only scales the judgement."
+              },
               "cookoff": {
                 "$ref": "#/$defs/cookoff",
                 "description": "This warhead's contribution when sympathetically detonated. The whole block may be omitted, defaulting to zero; it is evaluated separately from the normal-detonation base_* / near_radius / max_radius on the same object and inherits nothing from them."
@@ -166,7 +177,7 @@
             },
             "required": ["type", "base_penetration", "base_damage", "base_impulse", "max_radius"],
             "additionalProperties": true,
-            "description": "Parameterized blast warhead. Besides the fields above it accepts normal-detonation presentation fields such as front_speed, destroy_blocks, drop_items, causes_fire, particles, particle_scale, damage_type and light."
+            "description": "Parameterized blast warhead. Besides the fields above it accepts normal-detonation presentation fields such as front_speed, destroy_blocks, block_damage_factor, spall_penetration_multiplier, drop_items, causes_fire, particles, particle_scale, damage_type and light."
           },
           {
             "type": "object",
@@ -208,8 +219,23 @@
     },
     "visual": {
       "type": "object",
+      "properties": {
+        "tracer_length": {
+          "type": "number",
+          "minimum": 0,
+          "default": 2,
+          "description": "Maximum tracer line length in meters, drawn behind the projectile. The line starts at zero and grows with the displayed travel distance up to this limit. Set to 0 to hide the line without changing tracer lighting or particles."
+        },
+        "tracer_light_near_radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0.5,
+          "description": "Radius in meters of the tracer light source itself: surfaces closer than this are lit at the plateau value, and it is also the length excluded at the light end of screen-space occlusion and the tolerance of the glare occlusion test. Keep it on the order of the projectile's half-length - projectile length is not derived from caliber, which only sets frontal area and drag cross-section. Default 0.5; lowering it brightens the near field (surface brightness intensity / radius^2 rises), so rescale tracer_light_intensity as brightness ~ surface brightness * radius^2 to keep the look."
+        }
+      },
       "additionalProperties": true,
-      "description": "Visual properties — tracer (tracer_color / tracer_alpha / tracer_width / tracer_length / tracer_light_*), muzzle flash (muzzle_flash), fire particles (fire_particles), projectile model and texture (model / texture). The whole block may be omitted and falls back to built-in defaults. See ProjectileType.VisualProperties Codec for field details."
+      "description": "Visual properties — tracer (tracer_color / tracer_alpha / tracer_width / tracer_length / tracer_light_*), muzzle flash (muzzle_flash), fire particles (fire_particles, once at the muzzle), trail particles (trail_particles, following the projectile in flight), projectile model and texture (model / texture). The whole block may be omitted and falls back to built-in defaults. See ProjectileType.VisualProperties Codec for field details."
     },
     "sounds": {
       "type": "object",
@@ -253,19 +279,19 @@
           "type": "number",
           "minimum": 0,
           "default": 0.0,
-          "description": "Cook-off penetration at the 1 m reference distance (mm), the p term of the synthesis. A zero-damage contribution does not participate in the damage-weighted penetration average."
+          "description": "Cook-off penetration at the 1 m reference distance (mm), the p term of the synthesis. A zero-damage contribution does not participate in the damage-weighted penetration average. It only feeds the in-field penetration and does not take part in the cutoff radius."
         },
         "damage": {
           "type": "number",
           "minimum": 0,
           "default": 0.0,
-          "description": "Cook-off damage calibration per unit frontal area at the 1 m reference distance, the d term of the synthesis. Contributions sum linearly into base_damage."
+          "description": "Cook-off damage calibration per unit frontal area at the 1 m reference distance, the d term of the synthesis. Contributions sum linearly into base_damage. It is the only channel that drives the cutoff radius: the radius is sqrt(D/1.5) metres, where D is the total stocked damage, floored at 1 m and capped at 128 m."
         },
         "impulse": {
           "type": "number",
           "minimum": 0,
           "default": 0.0,
-          "description": "Cook-off impulse calibration per unit frontal area at the 1 m reference distance (N*s/m^2), the j term of the synthesis. Contributions are squared and summed first, then a single square root gives base_impulse."
+          "description": "Cook-off impulse calibration per unit frontal area at the 1 m reference distance (N*s/m^2), the j term of the synthesis. Contributions are squared and summed first, then a single square root gives base_impulse. It only feeds the in-field impulse and does not take part in the cutoff radius."
         }
       },
       "additionalProperties": false,

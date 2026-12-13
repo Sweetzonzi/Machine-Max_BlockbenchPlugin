@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://machine_max.io/schemas/part/subpart/hit_box/hit_box_attr.json",
   "title": "Hit Box Attributes",
-  "description": "Defines one hit box of a sub-part: collision shape, armor thickness, the referenced hit box material and per-hit-box material overrides. Overrides use the same physics / armor / sounds groups as the material definition; every override field is optional and an omitted field keeps the material value.",
+  "description": "Defines one hit box of a sub-part: collision shape, armor thickness, the referenced hit box material and per-hit-box material overrides. Overrides use the same mount / physics / armor / sounds groups as the material definition; every override field is optional and an omitted field keeps the material value.",
   "type": "object",
   "properties": {
     "id": {
@@ -52,6 +52,22 @@
       "type": "object",
       "description": "Material override applied on top of the referenced material.",
       "properties": {
+        "mount": {
+          "type": "object",
+          "description": "Override individual drilling fields. Omitted fields inherit the material value.",
+          "properties": {
+            "drillable": {
+              "type": "boolean"
+            },
+            "connector": {
+              "type": "string",
+              "examples": [
+                "machine_max:fixed_up"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
         "physics": {
           "type": "object",
           "description": "Physics override: friction, slip, elasticity and block damage.",
@@ -219,6 +235,33 @@
                 { "$ref": "modifier/damage_modifier.schema.json" }
               ],
               "description": "Damage modifiers, adjusting the received damage according to its kind."
+            },
+            "spall": {
+              "type": "object",
+              "description": "Rear-face spall (fragment) overwrite, merged field by field onto the material's armor.spall: writing only projectile swaps the fragment type and keeps the material's count and ratios; writing the machine_max:empty sentinel makes this box produce no fragments. When the material has no spall block of its own, the overwrite must also give full_fragments_per_10_mm, otherwise the count falls back to 0 and this box never produces fragments (checkContent reports it). Use it so a thick box of the same material emits heavier fragments while thin boxes keep the material default.",
+              "properties": {
+                "projectile": {
+                  "allOf": [
+                    { "$ref": "../../../base/resource_location.schema.json" }
+                  ],
+                  "description": "Projectile type id used for the fragments (projectiles/<name>.json)."
+                },
+                "full_fragments_per_10_mm": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Expected fragments per 10 mm of physical thickness at full rate; decimals allowed, 0 means none."
+                },
+                "start_ratio": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Start ratio: no fragments while the relative penetration r stays at or below it."
+                },
+                "full_ratio": {
+                  "type": "number",
+                  "description": "Full ratio: full count once r reaches it; must be greater than the start ratio."
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
@@ -230,6 +273,10 @@
             }
           ],
           "description": "Overrides material sounds per field. Omitted fields inherit."
+        },
+        "visual": {
+          "allOf": [{ "$ref": "../../../base/material_visual_attr.schema.json" }],
+          "description": "Overrides particle uses and impact light fields individually. Omitted values inherit from the material."
         }
       },
       "additionalProperties": false

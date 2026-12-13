@@ -2,13 +2,29 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://machine_max.io/schemas/base/material_attr.json",
   "title": "材料属性",
-  "description": "定义材料的物理属性、装甲防护、命中音效与表现粒子，按 physics / armor / sounds / particles 四组组织。",
+  "description": "定义材料的物理属性、装甲防护、命中音效与视觉反馈，按 mount / physics / armor / sounds / visual 五组组织。",
   "type": "object",
   "properties": {
     "$schema": {
       "type": "string",
       "description": "JSON Schema引用路径，用于编辑器智能提示和验证",
       "default": "../docs/zh_cn/schemas/base/material_attr.schema.json"
+    },
+    "mount": {
+      "type": "object",
+      "description": "钻孔配置。默认不可钻孔，允许时必须指定有方向的 Simple 连接点。",
+      "properties": {
+        "drillable": {
+          "type": "boolean"
+        },
+        "connector": {
+          "type": "string",
+          "examples": [
+            "machine_max:fixed_up"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "physics": {
       "type": "object",
@@ -96,6 +112,35 @@
             { "$ref": "../part/subpart/hit_box/modifier/damage_modifier.schema.json" }
           ],
           "description": "条件驱动的伤害修正器（类型/实体特定调节）。"
+        },
+        "spall": {
+          "type": "object",
+          "description": "板后崩落（产片）配置。省略整段、省略 projectile、或写哨兵 machine_max:empty 都表示该材质不产片。产片由防御侧判定：数量按相对穿深 r = k × P_eff / A_eff 在 start_ratio 与 full_ratio 之间线性给出，k 缺省 1.0（爆炸可用 warheads.spall_penetration_multiplier 抬高）；取整后一束最多 30 片（引擎常数，不在此配置）。爆反一类由装药抛出瓦板的材质不配本段：它们不产生装甲钢碎块。",
+          "properties": {
+            "projectile": {
+              "allOf": [
+                { "$ref": "resource_location.schema.json" }
+              ],
+              "description": "破片所用的弹种 id（对应 projectiles/<名>.json）。"
+            },
+            "full_fragments_per_10_mm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "每 10 mm 物理厚度在满额时的期望片数；允许小数，0 表示零片。"
+            },
+            "start_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "default": 0.85,
+              "description": "起产比值：r 不超过它时零片。"
+            },
+            "full_ratio": {
+              "type": "number",
+              "default": 2.0,
+              "description": "满额比值：r 达到它时给满额片数；必须大于 start_ratio。"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -129,30 +174,8 @@
       "additionalProperties": false,
       "description": "材料命中音效与预留 FMOD bank 配置。"
     },
-    "particles": {
-      "type": "object",
-      "description": "材料表现粒子，按键取值。键说的是表现用途而不是材质：hit_pen 是击穿时的命中火花，hit_un_pen 是未击穿（含跳弹）时的命中火花。缺某个键表示该材质在这种表现下不出粒子；写了引擎不认识的键不会有任何作用。以后新增的表现（履带痕、烧胎印等）会在同一张表里各占一个键。",
-      "properties": {
-        "hit_pen": {
-          "allOf": [
-            { "$ref": "resource_location.schema.json" }
-          ],
-          "description": "击穿时的命中火花粒子 id（对应 particles/<名>.particle.json）。",
-          "default": "machine_max:armor_spall"
-        },
-        "hit_un_pen": {
-          "allOf": [
-            { "$ref": "resource_location.schema.json" }
-          ],
-          "description": "未击穿（含跳弹）时的命中火花粒子 id（对应 particles/<名>.particle.json）。",
-          "default": "machine_max:armor_deflect"
-        }
-      },
-      "additionalProperties": {
-        "allOf": [
-          { "$ref": "resource_location.schema.json" }
-        ]
-      }
+    "visual": {
+      "$ref": "material_visual_attr.schema.json"
     }
   },
   "additionalProperties": false,
@@ -168,9 +191,12 @@
         "hit_un_pen": { "sound_id": "machine_max:hit_box.hit.up_pen.metal", "range": 64 },
         "hit_pen": { "sound_id": "machine_max:hit_box.hit.pen.metal", "range": 64 }
       },
-      "particles": {
-        "hit_pen": "machine_max:armor_spall",
-        "hit_un_pen": "machine_max:armor_deflect"
+      "visual": {
+        "particles": {
+          "hit_pen": "machine_max:armor_spall",
+          "hit_un_pen": "machine_max:armor_deflect"
+        },
+        "impact_light": { "color": [255, 220, 170], "intensity_multiplier": 1.0 }
       }
     }
   ]

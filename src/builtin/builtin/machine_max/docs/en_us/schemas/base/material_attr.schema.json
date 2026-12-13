@@ -2,13 +2,29 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://machine_max.io/schemas/base/material_attr.json",
   "title": "Material Attributes",
-  "description": "Defines the physical properties, armor protection, hit sounds and particles of materials, organized in four groups: physics / armor / sounds / particles.",
+  "description": "Defines the physical properties, armor protection, hit sounds and visuals of materials: mount / physics / armor / sounds / visual.",
   "type": "object",
   "properties": {
     "$schema": {
       "type": "string",
       "description": "JSON Schema reference path for editor intellisense and validation",
       "default": "../docs/en_us/schemas/base/material_attr.schema.json"
+    },
+    "mount": {
+      "type": "object",
+      "description": "Drilling is disabled by default. Enabling it requires a directional Simple connector.",
+      "properties": {
+        "drillable": {
+          "type": "boolean"
+        },
+        "connector": {
+          "type": "string",
+          "examples": [
+            "machine_max:fixed_up"
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "physics": {
       "type": "object",
@@ -93,6 +109,35 @@
             { "$ref": "../part/subpart/hit_box/modifier/damage_modifier.schema.json" }
           ],
           "description": "Condition-driven damage modifiers (type/entity-specific adjustments)."
+        },
+        "spall": {
+          "type": "object",
+          "description": "Rear-face spall (fragment) config. Omitting this block, omitting projectile, or writing the sentinel machine_max:empty all mean the material produces no fragments. Spall is decided by the defending side: the count is linear in r = k * P_eff / A_eff between start_ratio and full_ratio, with k defaulting to 1.0 (explosions may raise it through warheads.spall_penetration_multiplier), and one burst is capped at 30 fragments after rounding (engine constant, not configured here). Materials whose plates are thrown off by their own charge, such as reactive armour, do not set this block: they produce no steel fragments.",
+          "properties": {
+            "projectile": {
+              "allOf": [
+                { "$ref": "resource_location.schema.json" }
+              ],
+              "description": "Projectile type ID used for the fragments (projectiles/<name>.json)."
+            },
+            "full_fragments_per_10_mm": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Expected fragments per 10 mm of physical thickness at full yield; decimals allowed, 0 means no fragments."
+            },
+            "start_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "default": 0.85,
+              "description": "Spall threshold ratio: no fragments when r does not exceed it."
+            },
+            "full_ratio": {
+              "type": "number",
+              "default": 2.0,
+              "description": "Full-yield ratio: full fragment count when r reaches it; must be greater than start_ratio."
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -126,30 +171,8 @@
       "additionalProperties": false,
       "description": "Material hit sounds and reserved FMOD bank configuration."
     },
-    "particles": {
-      "type": "object",
-      "description": "Material particle effects, keyed by what the effect is for rather than by material: hit_pen is the hit spark when the armor is penetrated, hit_un_pen when it is not (ricochets included). A missing key means no particle for that case; keys the engine does not read have no effect. Future uses (track marks, tyre scuffs) take a key each in the same table.",
-      "properties": {
-        "hit_pen": {
-          "allOf": [
-            { "$ref": "resource_location.schema.json" }
-          ],
-          "description": "Hit spark particle when the armor is penetrated (particles/<name>.particle.json).",
-          "default": "machine_max:armor_spall"
-        },
-        "hit_un_pen": {
-          "allOf": [
-            { "$ref": "resource_location.schema.json" }
-          ],
-          "description": "Hit spark particle when the armor is not penetrated (particles/<name>.particle.json).",
-          "default": "machine_max:armor_deflect"
-        }
-      },
-      "additionalProperties": {
-        "allOf": [
-          { "$ref": "resource_location.schema.json" }
-        ]
-      }
+    "visual": {
+      "$ref": "material_visual_attr.schema.json"
     }
   },
   "additionalProperties": false,
@@ -165,9 +188,12 @@
         "hit_un_pen": { "sound_id": "machine_max:hit_box.hit.up_pen.metal", "range": 64 },
         "hit_pen": { "sound_id": "machine_max:hit_box.hit.pen.metal", "range": 64 }
       },
-      "particles": {
-        "hit_pen": "machine_max:armor_spall",
-        "hit_un_pen": "machine_max:armor_deflect"
+      "visual": {
+        "particles": {
+          "hit_pen": "machine_max:armor_spall",
+          "hit_un_pen": "machine_max:armor_deflect"
+        },
+        "impact_light": { "color": [255, 220, 170], "intensity_multiplier": 1.0 }
       }
     }
   ]

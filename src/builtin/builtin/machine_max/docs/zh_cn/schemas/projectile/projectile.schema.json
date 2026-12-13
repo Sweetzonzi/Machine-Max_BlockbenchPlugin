@@ -114,9 +114,8 @@
         "block_damage_factor": {
           "type": "number",
           "minimum": 0,
-          "maximum": 1,
           "default": 1.0,
-          "description": "方块破坏因子（0~1）。穿透方块时，动能乘以此因子与方块耐久比较，决定是否实际破坏方块；0 = 只穿透不破坏。"
+          "description": "方块破坏因子。穿透方块时，动能乘以此因子与方块耐久比较，决定是否实际破坏方块；0 = 只穿透不破坏，大于 1 = 更容易炸开沿途方块。"
         },
         "stable_distance": {
           "type": "number",
@@ -159,6 +158,18 @@
               "base_impulse": { "type": "number", "description": "正常引爆时参考半径处单位迎流面积的冲量，必填。" },
               "near_radius": { "type": "number", "minimum": 0.1, "default": 3.0, "description": "正常引爆的参考距离（m），三个 base_* 的公共参考点，同时是近场平台半径。" },
               "max_radius": { "type": "number", "minimum": 0.1, "description": "正常引爆的硬截断半径（m），射线推进终点，必填。" },
+              "block_damage_factor": {
+                "type": "number",
+                "minimum": 0,
+                "default": 1.0,
+                "description": "本发爆炸的地形破坏倍率（默认 1.0，越大弹坑越大）。它只乘在方块阈值判定上，与服务端配置 explosion_block_damage_factor / explosion_terrain_damage_multiplier 串联，不改变对实体与部件的伤害、冲量、穿深与波前。名字与 terminal 下的同名项无关：那一项是弹体直击方块时的破坏系数。"
+              },
+              "spall_penetration_multiplier": {
+                "type": "number",
+                "minimum": 0,
+                "default": 1.0,
+                "description": "本发爆炸的板后崩落倍率 k（默认 1.0，0 表示这次爆炸不产片）。它只缩放装甲产片判定用的相对穿深 r = k × P_eff / A_eff：取 2 表示同等穿深按两倍判定，可以在厚板上崩落而实际穿深不变、爆炸也不会因此穿板。正常穿甲、母弹续飞、传播、耐久伤害与冲量都不受影响；不产片由装甲材质自己的 armor.spall 决定，这里只改判定强度。"
+              },
               "cookoff": {
                 "$ref": "#/$defs/cookoff",
                 "description": "该战斗部被诱爆时的一份贡献。整块可省略，缺省零贡献；与同一对象上正常引爆的 base_* / near_radius / max_radius 分别求值，不互相继承。"
@@ -166,7 +177,7 @@
             },
             "required": ["type", "base_penetration", "base_damage", "base_impulse", "max_radius"],
             "additionalProperties": true,
-            "description": "参数化爆炸战斗部。除上述字段外还接受 front_speed、destroy_blocks、drop_items、causes_fire、particles、particle_scale、damage_type、light 等正常引爆表现字段。"
+            "description": "参数化爆炸战斗部。除上述字段外还接受 front_speed、destroy_blocks、block_damage_factor、spall_penetration_multiplier、drop_items、causes_fire、particles、particle_scale、damage_type、light 等正常引爆表现字段。"
           },
           {
             "type": "object",
@@ -208,8 +219,23 @@
     },
     "visual": {
       "type": "object",
+      "properties": {
+        "tracer_length": {
+          "type": "number",
+          "minimum": 0,
+          "default": 2,
+          "description": "从弹丸位置向后绘制的最大曳光线长度（米）。线段从零长随呈现的飞行距离增长，最多达到配置值。设为 0 时隐藏线段，不影响曳光光照和粒子。"
+        },
+        "tracer_light_near_radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0.5,
+          "description": "曳光光源自身的球半径（米）：距离小于它的表面按平台值取光，同时是屏幕空间遮挡在光心一端的排除长度与星芒遮挡判定的容差。应当与弹体半长同量级——弹体长度不从口径折算，口径只决定迎流面积与风阻截面积。缺省 0.5；下调会让贴脸更亮（表面亮度 强度/半径² 上升），要让观感不变需同时按 强度 ≈ 面亮度 × 半径² 重标 tracer_light_intensity。"
+        }
+      },
       "additionalProperties": true,
-      "description": "视觉属性 — 曳光（tracer_color / tracer_alpha / tracer_width / tracer_length / tracer_light_*）、枪口火光（muzzle_flash）、开火粒子（fire_particles）、弹体模型与贴图（model / texture）。整块可省略，缺省使用内置默认值。字段细节见 ProjectileType.VisualProperties 的 Codec。"
+      "description": "视觉属性 — 曳光（tracer_color / tracer_alpha / tracer_width / tracer_length / tracer_light_*）、枪口火光（muzzle_flash）、开火粒子（fire_particles，跟随枪口一次）、尾迹粒子（trail_particles，飞行段跟随弹体）、弹体模型与贴图（model / texture）。整块可省略，缺省使用内置默认值。字段细节见 ProjectileType.VisualProperties 的 Codec。"
     },
     "sounds": {
       "type": "object",
@@ -253,19 +279,19 @@
           "type": "number",
           "minimum": 0,
           "default": 0.0,
-          "description": "参考距离（1 m）处的殉爆穿深（mm），对应合成式里的 p。零伤害贡献不参与合成穿深的加权平均。"
+          "description": "参考距离（1 m）处的殉爆穿深（mm），对应合成式里的 p。零伤害贡献不参与合成穿深的加权平均。只参与场内穿深，不参与截断半径。"
         },
         "damage": {
           "type": "number",
           "minimum": 0,
           "default": 0.0,
-          "description": "参考距离（1 m）处单位迎流面积的殉爆伤害标定量，对应合成式里的 d。库存里各份 d 线性累加成 base_damage。"
+          "description": "参考距离（1 m）处单位迎流面积的殉爆伤害标定量，对应合成式里的 d。库存里各份 d 线性累加成 base_damage。它是唯一参与截断半径的通道：半径取 √(D/1.5) m，D 为库存总伤害，地板 1 m、上限 128 m。"
         },
         "impulse": {
           "type": "number",
           "minimum": 0,
           "default": 0.0,
-          "description": "参考距离（1 m）处单位迎流面积的殉爆冲量标定量（N·s/m²），对应合成式里的 j。库存里各份 j 先平方累加、最后开一次平方根得到 base_impulse。"
+          "description": "参考距离（1 m）处单位迎流面积的殉爆冲量标定量（N·s/m²），对应合成式里的 j。库存里各份 j 先平方累加、最后开一次平方根得到 base_impulse。只参与场内冲量，不参与截断半径。"
         }
       },
       "additionalProperties": false,

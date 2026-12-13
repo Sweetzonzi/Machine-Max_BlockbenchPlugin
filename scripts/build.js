@@ -212,17 +212,19 @@ function loadBuiltinPack() {
     const metaPath = path.join(packDir, 'meta.json');
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
 
-    // 递归收集 materials / connectors / subsystems / control_groups 并规范化
+    // 递归收集 materials / connectors / subsystems / control_groups / projectiles 并规范化
     const machineMaxDir = path.join(packDir, 'machine_max');
     const materialsRaw = collectJSONFiles(path.join(machineMaxDir, 'materials'), path.join(machineMaxDir, 'materials'));
     const connectorsRaw = collectJSONFiles(path.join(machineMaxDir, 'connectors'), path.join(machineMaxDir, 'connectors'));
     const subsystemsRaw = collectJSONFiles(path.join(machineMaxDir, 'subsystems'), path.join(machineMaxDir, 'subsystems'));
     const controlGroupsRaw = collectJSONFiles(path.join(machineMaxDir, 'control_groups'), path.join(machineMaxDir, 'control_groups'));
+    const projectilesRaw = collectJSONFiles(path.join(machineMaxDir, 'projectiles'), path.join(machineMaxDir, 'projectiles'));
 
     const materials = normalizeDefFiles(materialsRaw);
     const connectors = normalizeDefFiles(connectorsRaw);
     const subsystems = normalizeDefFiles(subsystemsRaw);
     const controlGroups = normalizeDefFiles(controlGroupsRaw);
+    const projectiles = normalizeDefFiles(projectilesRaw);
 
     return {
         '__BUILTIN_PACK_META__': JSON.stringify(meta),
@@ -230,8 +232,9 @@ function loadBuiltinPack() {
         '__BUILTIN_CONNECTORS__': JSON.stringify(connectors),
         '__BUILTIN_SUBSYSTEMS__': JSON.stringify(subsystems),
         '__BUILTIN_CONTROL_GROUPS__': JSON.stringify(controlGroups),
+        '__BUILTIN_PROJECTILES__': JSON.stringify(projectiles),
         '__BUILTIN_LANG__': JSON.stringify(loadBuiltinLang(machineMaxDir)),
-        _packStats: { materials: Object.keys(materials).length, connectors: Object.keys(connectors).length, subsystems: Object.keys(subsystems).length, controlGroups: Object.keys(controlGroups).length },
+        _packStats: { materials: Object.keys(materials).length, connectors: Object.keys(connectors).length, subsystems: Object.keys(subsystems).length, controlGroups: Object.keys(controlGroups).length, projectiles: Object.keys(projectiles).length },
     };
 }
 
@@ -396,7 +399,7 @@ async function buildOnce() {
 
         // 输出内置包统计
         if (packStats) {
-            console.log(`📦 内置基础包 (machine_max:builtin): ${packStats.materials} materials, ${packStats.connectors} connectors, ${packStats.subsystems} subsystems, ${packStats.controlGroups} control_groups`);
+            console.log(`📦 内置基础包 (machine_max:builtin): ${packStats.materials} materials, ${packStats.connectors} connectors, ${packStats.subsystems} subsystems, ${packStats.controlGroups} control_groups, ${packStats.projectiles} projectiles`);
         }
 
         if (warnings.length > 0) {

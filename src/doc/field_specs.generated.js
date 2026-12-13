@@ -3,7 +3,7 @@
 /**
  * 本文件由 scripts/gen-field-specs.js 自动生成，不要手工编辑。
  * 数据源：src/builtin/builtin/machine_max/docs/en_us/schemas
- * 上游快照：Machine-Max@4fecc6f7
+ * 上游快照：Machine-Max@13609c25
  * 重新生成：node scripts/gen-field-specs.js
  * 漂移检查：node scripts/gen-field-specs.js --check
  */
@@ -12,9 +12,9 @@ const PROVENANCE = {
     "generator_version": 1,
     "source_locale": "en_us",
     "source_root": "src/builtin/builtin/machine_max/docs/en_us/schemas",
-    "source_revision": "4fecc6f7",
-    "source_files": 88,
-    "source_sha256": "a24b243f17133616d682502d2eaa56cbbd48b5abfe8aaddd19747649a5262fb1",
+    "source_revision": "13609c25",
+    "source_files": 89,
+    "source_sha256": "e430490cd13089ceb950d8949d6e574e29a7cfad9c90eaf768d06da00a767e7f",
     "generated_from": "machine_max builtin JSON Schema"
 };
 
@@ -344,6 +344,18 @@ const SPECS = {
             "overwrite": {
                 "type": "object",
                 "properties": {
+                    "mount": {
+                        "type": "object",
+                        "properties": {
+                            "drillable": {
+                                "type": "boolean"
+                            },
+                            "connector": {
+                                "type": "string"
+                            }
+                        },
+                        "additionalProperties": false
+                    },
                     "physics": {
                         "type": "object",
                         "properties": {
@@ -569,6 +581,30 @@ const SPECS = {
                                     },
                                     "additionalProperties": false
                                 }
+                            },
+                            "spall": {
+                                "type": "object",
+                                "properties": {
+                                    "projectile": {
+                                        "type": "string",
+                                        "references": "resource"
+                                    },
+                                    "full_fragments_per_10_mm": {
+                                        "type": "number",
+                                        "integer": false,
+                                        "minimum": 0
+                                    },
+                                    "start_ratio": {
+                                        "type": "number",
+                                        "integer": false,
+                                        "minimum": 0
+                                    },
+                                    "full_ratio": {
+                                        "type": "number",
+                                        "integer": false
+                                    }
+                                },
+                                "additionalProperties": false
                             }
                         },
                         "additionalProperties": false
@@ -612,6 +648,51 @@ const SPECS = {
                                     "bank": {
                                         "type": "string",
                                         "required": true
+                                    }
+                                },
+                                "additionalProperties": false
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "visual": {
+                        "type": "object",
+                        "properties": {
+                            "particles": {
+                                "type": "object",
+                                "properties": {
+                                    "hit_pen": {
+                                        "type": "string",
+                                        "references": "resource"
+                                    },
+                                    "hit_un_pen": {
+                                        "type": "string",
+                                        "references": "resource"
+                                    }
+                                },
+                                "additionalProperties": {
+                                    "type": "string",
+                                    "references": "resource"
+                                }
+                            },
+                            "impact_light": {
+                                "type": "object",
+                                "properties": {
+                                    "color": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "integer",
+                                            "integer": true,
+                                            "minimum": 0,
+                                            "maximum": 255
+                                        },
+                                        "minItems": 3,
+                                        "maxItems": 3
+                                    },
+                                    "intensity_multiplier": {
+                                        "type": "number",
+                                        "integer": false,
+                                        "minimum": 0
                                     }
                                 },
                                 "additionalProperties": false

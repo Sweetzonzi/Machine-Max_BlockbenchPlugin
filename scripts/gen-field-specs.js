@@ -176,7 +176,12 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //              残留的 orient 不再导出，由 collectIssues 报 warning
 //              `basic_ai_orient_legacy`。同批提交里的 Java 代码、维护面板与其它内容包
 //              （Mute_Steel / Pack_Template 的 schema 副本）都不进快照。
-const UPSTREAM_REVISION = '4fecc6f7';
+//   13609c25 — 板后崩落（产片）：material_attr 的 `armor.spall` 是定义数据，不进 SPECS；
+//              碰撞箱 `overwrite.armor.spall`（projectile / full_fragments_per_10_mm /
+//              start_ratio / full_ratio）是实例可编辑字段，因此只多这一项。投射物
+//              schema 的 `external.block_damage_factor` 放开上限并新增爆炸战斗部的
+//              `block_damage_factor` / `spall_penetration_multiplier`，投射物定义不进 SPECS。
+const UPSTREAM_REVISION = '13609c25';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;

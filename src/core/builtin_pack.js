@@ -147,6 +147,14 @@ var builtinControlGroups = normalizeDefs(
     )
 );
 
+/** 投射物定义映射 { projectileId: projectileData } — 经 normalizeDefs 规范化 */
+var builtinProjectiles = normalizeDefs(
+    readDefine(
+        typeof __BUILTIN_PROJECTILES__ !== 'undefined' ? __BUILTIN_PROJECTILES__ : undefined,
+        {}
+    )
+);
+
 // ──────────────────────────────────────────────
 // 公开 API
 // ──────────────────────────────────────────────
@@ -165,11 +173,11 @@ function extractNamespace(id) {
 
 /**
  * 获取内置内容包数据
- * @returns {Object} 冻结的包数据对象，包含 meta、namespace、materials、connectors、subsystems
+ * @returns {Object} 冻结的包数据对象，包含 meta、namespace、materials、connectors、subsystems、control_groups、projectiles
  */
 function getBuiltinPack() {
     var namespace = extractNamespace(builtinMeta.id);
-    var matCount, connCount, subCount, cgCount;
+    var matCount, connCount, subCount, cgCount, projCount;
 
     var result = {
         meta: builtinMeta,
@@ -178,6 +186,7 @@ function getBuiltinPack() {
         connectors: builtinConnectors,
         subsystems: builtinSubsystems,
         control_groups: builtinControlGroups,
+        projectiles: builtinProjectiles,
     };
 
     // 浅冻结以防止意外修改
@@ -187,12 +196,14 @@ function getBuiltinPack() {
     connCount = Object.keys(builtinConnectors).length;
     subCount = Object.keys(builtinSubsystems).length;
     cgCount = Object.keys(builtinControlGroups).length;
+    projCount = Object.keys(builtinProjectiles).length;
 
     log.info('getBuiltinPack: 内置基础包加载完成 — '
         + 'materials=' + matCount
         + ' connectors=' + connCount
         + ' subsystems=' + subCount
         + ' controlGroups=' + cgCount
+        + ' projectiles=' + projCount
         + ' namespace=' + namespace
         + ' metaId=' + (builtinMeta.id || '无')
     );
@@ -201,6 +212,7 @@ function getBuiltinPack() {
     log.debug('getBuiltinPack: 材料键列表', Object.keys(builtinMaterials));
     log.debug('getBuiltinPack: 子系统键列表', Object.keys(builtinSubsystems));
     log.debug('getBuiltinPack: 控制组预设键列表', Object.keys(builtinControlGroups));
+    log.debug('getBuiltinPack: 投射物键列表', Object.keys(builtinProjectiles));
 
     return result;
 }

@@ -93,10 +93,12 @@ describe('field_specs.generated.js', () => {
 
     test('overwrite 结构与 nullable 按 schema / 上游 Optional', () => {
         expect(Object.keys(generated.SPECS.hit_box.fields.overwrite.properties)).toEqual([
-            'physics', 'armor', 'sounds',
+            'mount', 'physics', 'armor', 'sounds', 'visual',
         ]);
         expect(Object.keys(generated.SPECS.hit_box.fields.overwrite.properties.armor.properties))
             .toContain('impact_modifiers');
+        expect(Object.keys(generated.SPECS.hit_box.fields.overwrite.properties.armor.properties))
+            .toContain('spall');
         expect(Object.keys(generated.SPECS.connector.fields.overwrite.properties)).toHaveLength(11);
         expect(generated.SPECS.connector.fields.overwrite.properties)
             .toHaveProperty('impact_absorption_destroyed');
@@ -147,9 +149,9 @@ describe('field_specs.generated.js', () => {
             .toBe('rebuild_type_fields');
     });
 
-    test('provenance 记录 88 个 schema 与源 hash', () => {
+    test('provenance 记录 89 个 schema 与源 hash', () => {
         expect(generated.PROVENANCE.source_revision).toBe(UPSTREAM_REVISION);
-        expect(generated.PROVENANCE.source_files).toBe(88);
+        expect(generated.PROVENANCE.source_files).toBe(89);
         expect(generated.PROVENANCE.source_sha256).toMatch(/^[0-9a-f]{64}$/);
         expect(generated.PROVENANCE.source_root)
             .toBe('src/builtin/builtin/machine_max/docs/en_us/schemas');
