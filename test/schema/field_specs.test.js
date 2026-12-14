@@ -149,9 +149,9 @@ describe('field_specs.generated.js', () => {
             .toBe('rebuild_type_fields');
     });
 
-    test('provenance 记录 89 个 schema 与源 hash', () => {
+    test('provenance 记录 90 个 schema 与源 hash', () => {
         expect(generated.PROVENANCE.source_revision).toBe(UPSTREAM_REVISION);
-        expect(generated.PROVENANCE.source_files).toBe(89);
+        expect(generated.PROVENANCE.source_files).toBe(90);
         expect(generated.PROVENANCE.source_sha256).toMatch(/^[0-9a-f]{64}$/);
         expect(generated.PROVENANCE.source_root)
             .toBe('src/builtin/builtin/machine_max/docs/en_us/schemas');

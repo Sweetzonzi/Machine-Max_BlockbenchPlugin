@@ -181,7 +181,12 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //              start_ratio / full_ratio）是实例可编辑字段，因此只多这一项。投射物
 //              schema 的 `external.block_damage_factor` 放开上限并新增爆炸战斗部的
 //              `block_damage_factor` / `spall_penetration_multiplier`，投射物定义不进 SPECS。
-const UPSTREAM_REVISION = '13609c25';
+//   325ea0f11 — 被毁子系统持续冒烟与命中箱中心粒子锚点：所有子系统的静态 schema 顶层
+//              多一个 `particles`（$ref particles.schema.json），内含 `on_destroyed`
+//              资源位置列表（最多 4 条），属型号可编辑字段，26 种类型的 SPECS 各多一项。
+//              新增的 `particles.schema.json` 与内容侧的
+//              `particles/burning_smoke.particle.json` 一并进入快照，粒子定义不进 SPECS。
+const UPSTREAM_REVISION = '325ea0f11';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;
