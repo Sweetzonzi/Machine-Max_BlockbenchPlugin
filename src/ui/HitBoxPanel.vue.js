@@ -26,7 +26,7 @@ Vue.component('mm-hit-box-panel', {
         elementName: { type: String, default: '' },
         parentSubPartKey: { type: String, default: '' },
         materialDefs: { type: Object, default: function() { return {}; } },
-        parentSubsystems: { type: Object, default: function() { return {}; } },
+        availableSubsystems: { type: Array, default: function() { return []; } },
     },
     data: function () {
         return {
@@ -39,28 +39,24 @@ Vue.component('mm-hit-box-panel', {
         badgeColor: function () { return '#D94A4A'; },
         badgeLabel: function () { return '碰撞箱'; },
         /**
-         * 所属子零件内的子系统列表，用于关联子系统下拉选择
-         * 格式: { subsystemKey: subsystemKey }，供 v-for 遍历
+         * 关联子系统下拉候选：同变体全部子零件的子系统，跨子零件项由候选构建器
+         * 在 label 里追加子零件短名。空值表示普通命中箱。
          */
         subsystemOptions: function () {
-            var options = { '': '（无）' };
-            for (var key in this.parentSubsystems) {
-                if (this.parentSubsystems.hasOwnProperty(key)) {
-                    options[key] = key;
-                }
-            }
-            return options;
+            return [{ value: '', label: '（无）' }].concat(this.availableSubsystems || []);
         },
         /**
          * 关联子系统的模块候选：只有模块化子系统（发射器、再生装弹机）才有。
-         * 来源是关联实例的 type，因此改关联子系统时候选跟着变；
-         * 非模块化类型返回空数组，模块名输入就退化成普通文本框。
+         * 来源是关联实例的 type（可以是兄弟子零件上的实例），改关联时跟着变；
+         * 非模块化或引用不存在时返回空数组，模块名输入退化成普通文本框。
          */
         moduleOptions: function () {
             var name = this.config && this.config.subsystem;
             if (!name) return [];
-            var target = this.parentSubsystems[name];
-            return target ? ssTypes.getModules(target.type) : [];
+            var target = (this.availableSubsystems || []).find(function (option) {
+                return option.value === name;
+            });
+            return target && target.type ? ssTypes.getModules(target.type) : [];
         },
         /** 模块名占位提示：列出该子系统类型的模块名，没有模块时提示"整个子系统" */
         modulePlaceholder: function () {

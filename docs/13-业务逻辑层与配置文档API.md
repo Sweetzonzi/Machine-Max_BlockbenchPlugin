@@ -56,7 +56,7 @@
 
 **上游 optionality 复核（2026-10-21，`Machine-Max` 兄弟仓库）**：
 
-- **required（`fieldOf`）**：所有 dynamic attr 的 `definition`（`ResourceLocation.CODEC`）；engine/motor/gearbox 的 `power_output`；wheel_driver/turret_driver/track_drive/joint_driver 的 `connector`；launcher 的 `locator`；car_controller/motorbike_controller 的 `control_outputs`；transmission 的 `power_outputs`；`regen_ammo_rack` 的 `belt_definition`（对象必填，内部 `pattern` / `length` 亦必填）。
+- **required（`fieldOf`）**：所有 dynamic attr 的 `definition`（`ResourceLocation.CODEC`）；engine/motor/gearbox 的 `power_output`；wheel_driver/turret_driver/track_driver/joint_driver 的 `connector`；launcher 的 `locator`；car_controller/motorbike_controller 的 `control_outputs`；transmission 的 `power_outputs`；`regen_ammo_rack` 的 `belt_definition`（对象必填，内部 `pattern` / `length` 亦必填）。
 - **optional（`optionalFieldOf` + 默认值）**：seat/camera/light/sight 的 `locator`；各 `*_outputs` 映射；`fire_animation`、`belt_definition` 的 `container_id` / `recharge`、`script`、`dismount_locators`、`control_group_preset`。
 - **optional（`optionalFieldOf` 无默认值 → `Optional` → Java `null`）**：`hit_box.overwrite`、`connector.overwrite`、`seat.allow_use_items`、`seat.first_hud_layout` / `seat.third_hud_layout`。插件里 `overwrite` / `allow_use_items` 用 `null` 表示省略；两个 HUD layout 用 `''` 哨兵（空串本来就不是合法 ResourceLocation，避免三态字符串）。
 
@@ -147,11 +147,11 @@ P2 之后两个面板不再直接写配置；P3 之后计算属性也不写配�
 
 - **默认值双源已清（P3）**：`createHitBoxConfig()` 改为 `HitBoxCodec.decode({ id:'part', type:'box' })`，删除 `config.js` 内联 `HIT_BOX_DEFAULTS`；新建碰撞箱 `material` 与导入默认值统一为 `machine_max:default`。`config_defaults.js` 仍标记 `@deprecated` 且无人引用。
 - **碰撞箱材质补校验**：`machine_max:default` 是 Java `MaterialAttr.DEFAULT` 的兜底 id，不在内容包材质表里，**不能按“不存在”处理**；但 `''` 不是合法 ResourceLocation，`material_ref_missing` 只对“非 default 且不在材质表”的 id 报。面板下拉补「（未选择）」与「默认材质」两项，空值/未知值在面板内红框提示，`collectIssues` 与导出闸门同步拦截。
-- **子系统类型数**：上游 builtin schema **26** 种（权威）；插件 Codec **26** 种（D13 已补 `track_controller` / `track_drive`，5 个 WIP 已按 D18 删除，装弹机拆分后 `regen_loader` → `regen_ammo_rack` / `ammo_rack` / `ammo_loader`，`lighting` 改名 `light`，`4fcd56e6` 新增 `joint_driver`，`38b90f8e` 新增 `coupler`，`98d14ac4` 新增 `warhead` / `basic_ai`）；Java 枚举另含 WIP 占位，不作依据。见 §3.2。
+- **子系统类型数**：上游 builtin schema **26** 种（权威）；插件 Codec **26** 种（D13 已补 `track_controller` / `track_driver`，5 个 WIP 已按 D18 删除，装弹机拆分后 `regen_loader` → `regen_ammo_rack` / `ammo_rack` / `ammo_loader`，`lighting` 改名 `light`，`4fcd56e6` 新增 `joint_driver`，`38b90f8e` 新增 `coupler`，`98d14ac4` 新增 `warhead` / `basic_ai`）；Java 枚举另含 WIP 占位，不作依据。见 §3.2。
 - **信号默认值已切换**：`subsystem_types.js` 的 `speed_outputs` / `gear_outputs` / 履带 `force_outputs` 等默认目标已改为 `['local','global']`（D19）；新建子系统不再产生 `subpart` / `vehicle` 无效目标。
 - **单子零件简写的落点错误**：`VariantCodec.sub_parts` 用 `Codec.either`，单对象会包成 `{ default: sp }`，而 schema 规定单子零件应落到 `sub_part.<ns>.main`；导出时 `default` 又满足 unwrap 条件，形成「内存 key 非法、文件形态却正确」的隐性错误（§5.3）。P2 未改 `either` 的 sub_parts 分支（P1 的 `projection.in` 已显式包 `sub_part.<ns>.main`）。
 - **默认名命名空间**：`generateDefaultName()` 省略 `context.namespace` 时落 `machine_max`（共享词汇），四类实体一致；`config.namespace` 只用于导出目录与图标地址，新建实体不跟它走（D32）。
-- **版本**：`package.json` / `bbplugin.json` 为 0.10.0。
+- **版本**：`package.json` / `bbplugin.json` 为 0.11.1。
 - **AGENTS.md** 多处行数已随 P2 更新；仍有少量历史文档（docs/11）保留 `core/operations.js` 的旧路径说明，以本文件为准。
 
 ---
@@ -182,9 +182,17 @@ src/doc/field_specs.generated.js（含 provenance）
 
 ### 3.2 快照状态与类型真值
 
-**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **563** 个文件；来源标记为上游 HEAD **`13609c25`**（内置内容最后变动 `e5f7a6da`）。88 份 en_us schema；内置 **19 materials / 29 connectors / 69 subsystems / 7 control_groups / 3 projectiles**；`sync-schemas --check`、`sync-builtin --check` 与 `gen-field-specs --check` 零漂移。
+**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **577** 个文件；来源标记为上游提交 **`35f28e65e`**。中英文各 90 份 schema JSON（`field_specs` 取 en_us，其 `source_sha256` 为 `420e12123f1e…`）；内置 **19 materials / 29 connectors / 71 subsystems / 7 control_groups / 3 projectiles**；`sync-schemas --check`、`sync-builtin --check` 与 `gen-field-specs --check` 零漂移。
 
-相对上一版快照（`4fecc6f7`）的上游改动（12 个提交，49 个文件）：
+相对上一版插件快照（`325ea0f11`）同步的上游改动：
+
+- **履带驱动统一为 `track_driver`（`35f28e65e`）**：内置 `subsystems/track_drive/track_drive_heavy.json` 迁到 `subsystems/track_driver/track_driver_heavy.json`，静态 `type` 改为 `machine_max:track_driver`；中英 schema 的 `track_drive_*` / `track_driver_*` 文件与 `$schema`、`const`、`subsystem_dynamic_attr` / `subsystem_static_attr` 的枚举及 `if/then` 分支全部改名。`track_controller` 的默认信号目标改指 `left_track_driver` / `right_track_driver`；`en_us` 的轮驱 / 履带驱动译名由 Drive 统一为 Driver（中文保持「履带驱动」「轮驱动」），`track_controller` 的控制器名「Track Drive Controller」不改。插件登记、Codec、`field_specs` 与面板统一用规范 ID；`machine_max:track_drive` 只作为解码别名，`dispatch` 的 `aliases` 与工程加载的 `core/subsystem_aliases.js` 把旧类型归一为 `machine_max:track_driver`，写出一律规范值；旧工程引用已更名的内置型号 `machine_max:track_drive_heavy` 时一并迁移到 `machine_max:track_driver_heavy`，自定义定义 ID 不改写。
+- **命中箱可关联同零件其它子零件的子系统（`5928db389`）**：schema 的 `hit_box.subsystem` 描述改为在整个 Part（同变体全部子零件）解析，命中箱几何仍归自身子零件。插件引用解析、投影校验、模块校验、重命名 / 删除清理与面板候选全部按同一作用域处理；功率引用与子系统连接点仍只在所属子零件内解析，详见 §5.4 与 D34。
+- **动画关节的外旋顺序说明（`a9f2ab820`）**：`joint_driver_static_attr` 的 `rotation_order` 默认值由 `ZYX` 改为 `XYZ`（Bullet 外旋，对应 Blockbench 内旋 `ZYX`；纯平动关节忽略该字段），枚举不变。属于型号静态属性，不进 `field_specs`，内置型号定义未改。
+- **爆炸光照近场半径**：`projectile.schema.json` 的爆炸战斗部新增 `light.near_radius`（米，开区间下界 0、上限 64、默认 0.75），是投射物定义数据，不进 `field_specs`，插件不编辑投射物定义。
+- **粒子重制与控制组**：内置包新增 `blast_large` 与 `blast_large_smoke` / `blast_medium_smoke` / `blast_small_smoke` 三份烟粒子，更新 `blast_small` / `blast_medium` 与导弹 / 火箭尾迹；`control_groups/default_gunner.json` 的 `control_mode` 由 `inherit` 改为 `ground`。均随内置包快照同步，不改插件逻辑。
+
+> **较早快照 `13609c25`**：当时共 563 个文件、88 份 en_us schema，内置 19 materials / 29 connectors / 69 subsystems / 7 control_groups / 3 projectiles。其相对 `4fecc6f7` 的上游改动（12 个提交，49 个文件）：
 
 - **板后崩落（产片）**：材质新增 `armor.spall`（`projectile` / `full_fragments_per_10_mm` / `start_ratio` 默认 0.85 / `full_ratio` 默认 2.0；整段省略、省略 `projectile` 或写哨兵 `machine_max:empty` 都表示不产片）；碰撞箱 `overwrite.armor.spall` 逐字段合并到材质，用来让同一材质的厚箱换用更重的破片。爆炸战斗部新增 `block_damage_factor`（单发地形破坏倍率）与 `spall_penetration_multiplier`（产片判定倍率 k）。实例侧只有 `hit_box.overwrite.armor.spall` 进 `field_specs`——`HitBoxCodec.overwrite` 是 `ANY` 透传，插件无需新增字段；材质段是定义数据，不进 `SPECS`。
 - **内置 `projectiles/` 首次出现**：`machine_spall` / `steel_spall` / `steel_spall_heavy` 三份定义，被 `rha` / `structural_steel` 等材质的 `spall.projectile` 引用。此前内置包只有四类定义，`content_pack_manager` 与 `projectile_manager` 的「内置包 → 依赖包 → 当前包」三层合并对投射物实际上只有后两层；本轮补上 `scripts/build.js` 的 `__BUILTIN_PROJECTILES__` 注入与 `builtin_pack.getBuiltinPack().projectiles`，弹种下拉与 MCP `list_defs(type='projectiles')` 才看得到它们。
@@ -239,12 +247,12 @@ src/doc/field_specs.generated.js（含 provenance）
 | 来源 | 数量 | 相对上游的差异 |
 |---|---|---|
 | **上游 builtin schema**（`docs/{zh_cn,en_us}/schemas/subsystem/`，权威） | **26** | —（dynamic 与 static 枚举一致） |
-| 插件 `SubsystemDispatchCodec` | **26** | 与上游一致；5 个 WIP 已按 D18 删除，D13 已补 `track_controller` / `track_drive`；`reactive_armor` 已是正式类型（22），`4fcd56e6` 新增 `joint_driver`（23），`38b90f8e` 新增 `coupler`（24），`98d14ac4` 新增 `warhead` / `basic_ai`（26）；`lighting` 已改名为 `light`（数量不变） |
+| 插件 `SubsystemDispatchCodec` | **26** | 与上游一致；5 个 WIP 已按 D18 删除，D13 已补 `track_controller` / `track_driver`；`reactive_armor` 已是正式类型（22），`4fcd56e6` 新增 `joint_driver`（23），`38b90f8e` 新增 `coupler`（24），`98d14ac4` 新增 `warhead` / `basic_ai`（26）；`lighting` 已改名为 `light`（数量不变） |
 | Java `SubsystemKinds` 注册表 | 26（另有 scriptable / battery 两行注释） | 与上游 schema 一致；WIP 类型未注册，**不能作为类型清单依据** |
 
 结论：
 
-- **D13 已完成**：`track_controller` / `track_drive` 已进 Codec、`subsystem_types.js` 与面板动态字段；`missing_types` 已清空；
+- **D13 已完成**：`track_controller` / `track_driver` 已进 Codec、`subsystem_types.js` 与面板动态字段；`missing_types` 已清空；
 - **D18 已完成**：5 个 WIP 类型已从 `SubsystemDispatchCodec`、`subsystem_types.js`、内置内容包定义与类型清单删除；不做兼容层（不换算字段），这些 type 的实例在导入与导出时一律 `unknown_type`，读盘则整条原样保留（§15.3）；
 - **装弹机拆分（`Machine-Max@2829863a`）**：`machine_max:regen_loader` 退役，拆成三个类型——`regen_ammo_rack`（再生弹药架：持有库存与交付规格 `belt_definition`）、`ammo_rack`（物品弹药架：物品往返尚未实现，实例上只有型号引用）、`ammo_loader`（自动装弹机：机械装填段的时序与产能）。耐久不再按 `feed` / `magazine` 拆模块，碰撞箱 `module` 对这三个类型不生效；送弹发现改由发射器在 `launcher.ammo_discovery_targets` 发起，机构用 `ammo_loader.ammo_discovery_targets` 指向自己的上游弹药架。因此类型数 `19 - 1 + 3 = 21`，退役类型的实例按未知类型处理（与 D18 同口径）。
 
@@ -301,7 +309,7 @@ src/doc/field_specs.generated.js（含 provenance）
 
 | 上游类别 | 字段 | Codec | 内部「未配置」 | 导出 |
 |---|---|---|---|---|
-| required 字符串（`fieldOf`） | `definition`（全部）；`engine/motor/gearbox.power_output`；`wheel_driver/turret_driver/track_drive/joint_driver/coupler.connector`；`launcher.locator` | `.field()` | `''`（空串占位） | 键存在、值为 `""`；`collectIssues` 判 required 缺失，闸门阻断 |
+| required 字符串（`fieldOf`） | `definition`（全部）；`engine/motor/gearbox.power_output`；`wheel_driver/turret_driver/track_driver/joint_driver/coupler.connector`；`launcher.locator` | `.field()` | `''`（空串占位） | 键存在、值为 `""`；`collectIssues` 判 required 缺失，闸门阻断 |
 | required map（`fieldOf`） | `interact_box.signal_targets`；`car_controller/motorbike_controller.control_outputs`；`transmission.power_outputs` | `.default({})` + `emitEmpty`（decode 缺失→`{}`、encode 恒输出） | `{}` | 键存在、值为 `{}` |
 | optional + 默认值（`optionalFieldOf(name, default)`） | `seat/camera/light/sight.locator`；`speed_outputs` / `gear_outputs` / …；`fire_animation`；`script`；`dismount_locators` | `.default(默认值)` | 缺失（decode 补默认） | 等于默认值时省略；`locator:''` 与上游默认一致 |
 | optional 无默认值（`optionalFieldOf(name)` → `Optional` → Java `null`） | `hit_box.overwrite`；`connector.overwrite`；`seat.allow_use_items` | `.nullable()` | `null` | 省略；schema 可选 |
@@ -857,9 +865,10 @@ validateTree(config, { completeness: true }) → [{ path, code, expected, got, h
    - `interact_boxes[*].bone` 命中 Group → 写 `_uuid`；未命中 → 不写 `_uuid`，记 `unresolved_bone`；
    - `connectors[*].locator` 命中 Locator → 写 `_marker_uuid`；未命中 → 记 `unresolved_bone`。
 8. **校验配置引用**（`resolveConfigRefs`，§4.5）
-   - **作用域分两档**：
+   - **作用域分三档**：
      - `signal_targets` 系列（`signal_targets` / `control_outputs` / `speed_outputs` / `gear_outputs` / `clutch_outputs` / `ammo_discovery_targets` / `camera_discovery_targets` 等信号表）→ **整个 Part**：同变体**任一子零件**里的子系统或连接点都算命中，`local` / `global` 放行。依据是上游 `ISignalSender#setTargetFromNames` 建首跳表时一趟遍历 `subParts`，跨子零件的具名目标因此可达（`m1a2_turret` 的 `main` 指 `subsystem.m1a2_sep.antimateriel_launcher` 就是这种写法）。
-     - `power_output`、`power_outputs` 的 key、`hit_boxes[*].subsystem`、`connectors[*].power_target`、`subsystems[*].connector` → **同一子零件**，且按引用类别限定目标种类：功率引用接子系统或连接点、`hit_boxes[*].subsystem` 只接子系统、`subsystems[*].connector` 只接连接点；交互区哪一条都不算命中。上游这些路径用 `findOwnSubsystem` / `connectors.get`（`MechPowerPort` / `HitBox` / `TransmissionSubsystem`）按 `(子零件, 名字)` 定位。
+     - `hit_boxes[*].subsystem` → **整个 Part**：命中箱的几何属于自身子零件，关联的子系统可以安装在同变体任一子零件上；按引用类别**只接子系统**，同变体的连接点或交互区不算命中，`local` / `global` 的存量放行不变。跨变体、跨零件或缺失的引用是断裂的 `unresolved_config_ref`。
+     - `power_output`、`power_outputs` 的 key、`connectors[*].power_target`、`subsystems[*].connector` → **同一子零件**，且按引用类别限定目标种类：功率引用接子系统或连接点、`subsystems[*].connector` 只接连接点；交互区哪一条都不算命中。上游这些路径用 `findOwnSubsystem` / `connectors.get`（`MechPowerPort` / `TransmissionSubsystem`）按 `(子零件, 名字)` 定位。
    - **交互区不是合法接收者**：`InteractBox` 只实现 `ISignalSender`（只发不收），信号目标写成 `interact.*` 时上游记 ERROR 并丢弃这一跳。`resolveConfigRefs` 把这类命中放进 `invalid`，`collectIssues` 报 warning `interact_box_as_signal_target`（不阻断导出，也不让导入整件失败）。
    - `null` / `''`（未配置占位）**跳过**，不当作「指向空目标」；否则新建子系统会被自己的 placeholder 判成断裂引用；
    - 未命中 → `unresolved_config_ref`（error，整体拒绝）；只有 `local`/`global` 是例外，`part`/`subpart`/`vehicle` 按普通未知目标处理（不存在、不告警、不迁移）。整件投影（`projection.in`）从 `ctx.siblingSubParts` 取同变体的兄弟子零件；`doc.apply` / `ops.shared.applyProjection` / `ops.addInstance` 已自动填好，缺失时退回「只有本次节点」（跨子零件目标会被判断裂）。
@@ -953,7 +962,9 @@ in(out(node, 'read'), { existing: node }) ≡ node   （结构等价，reset_fie
 
 **信号目标的解析域是整个 Part**（第 5-7 行）：上游 `ISignalSender#setTargetFromNames` 建首跳表时一趟遍历 `subParts`，把全部子零件的子系统与连接点聚合成一张名字表，所以跨子零件的具名目标可达，名字在变体内唯一。三处落点同口径：`refs.resolveConfigRefs`（导出闸门 / Problems）、`projection.in` 的 `ctx.siblingSubParts`（导入 / `doc.apply`）、`utils/signal_target_options.buildSignalTargetOptions`（面板候选，跨子零件候选的 label 追加 ` · <子零件短名>`）。功率引用另有更窄的一档：`power_output` / `power_outputs` 的候选来自 `buildPowerTargetOptions`（只含当前子零件，且没有 `local` / `global`）。
 
-交互区不是合法接收者：`InteractBox` 只实现 `ISignalSender`，上游 `getReceiversFromNames` 命中交互区时记 ERROR 并丢弃这一跳。所以目标下拉不再提供交互区，`collectIssues` 用 warning `interact_box_as_signal_target` 提示存量写法；删除/重命名仍然清理指向它的信号目标（存量数据照旧可修）。其余引用（第 8-11、13 行）只在所属子零件内解析。
+**碰撞箱子系统关联也在整个 Part 内解析**（第 10 行）：上游 `HitBoxAttr#validate` 按变体全部子零件的安装表检查 `hit_boxes[*].subsystem`，命中箱几何仍留在自身子零件，跨子零件、跨变体或缺失引用由装载期拒绝。插件三处落点与信号目标同口径：`refs.resolveConfigRefs`（只查同一变体的 `partTargets.subsystem`，连接点不是合法目标）、`projection.collectDanglingConfigRefs`（`ctx.siblingSubParts` 提供同变体全部子零件）、`utils/signal_target_options.buildHitBoxSubsystemOptions`（面板候选只列整个变体的子系统，跨子零件候选的 label 追加 ` · <子零件短名>`，并带 `type` 让模块名补全按关联实例的类型取值）。`_collectModuleIssue` 同样按整个变体的安装表找关联实例。清理与重命名按作用域落点：删除 / 改名子系统只改写**同一零件同一变体**内指向它的碰撞箱（跨子零件一并更新），其他变体或零件里的同名引用保持原样；功率引用、子系统连接点与 markers 仍按各自所属的变体 / 子零件限定。
+
+交互区不是合法接收者：`InteractBox` 只实现 `ISignalSender`，上游 `getReceiversFromNames` 命中交互区时记 ERROR 并丢弃这一跳。所以目标下拉不再提供交互区，`collectIssues` 用 warning `interact_box_as_signal_target` 提示存量写法；删除/重命名仍然清理指向它的信号目标（存量数据照旧可修）。功率引用、子系统连接点与 `power_outputs` 的 key（第 8-9、11、13 行）只在所属子零件内解析。
 
 **视点发现表（`camera_discovery_targets`）是信号表里最窄的一档**：它同样是 Part 域的名字表（上游 `AbstractSubsystem#resolveViewpoints` 走 `resolveTargets`，与信号目标同一套首跳表），但只认 `machine_max:camera` / `machine_max:sight` 类型的终端，且 `local` / `global` 与连接点两条线路还要过接收侧自己的 `discovery_inputs` 频道。三种写法会静默失效（只表现为"少一个视角"，没有日志），`collectIssues` 各报一条 warning：频道写成 `camera_sight`（视点未声明时的默认值，等于全车所有视点）、具名目标不是视点类型、广播频道没有任何视点声明。上游 `content-check.gradle` 第 16 节按同一口径检查内容包。
 
@@ -1191,7 +1202,7 @@ src/services/
 - ✅ `scripts/sync-schemas.js`（`--check` / `--apply` / `--source`，不 spawn 子进程，尽力读上游 commit 作溯源）
 - ✅ vendored 快照全量替换：`src/builtin/builtin/machine_max/docs` 由 139 → 153 文件，与 `Machine-Max@a1460ce1` 逐文件 SHA256 一致；`--check` 零漂移
 - ✅ 本轮 schema 更新：`variant.required` 的 `models` → `model`、`connector.overwrite` 补 `impact_absorption_destroyed`（11→12）、`variant.textures` 对象分支补 `minProperties:1`、`part_definition_schema` 的 examples 同步
-- ✅ 7 个缺失 schema 到位（`track_controller` / `track_drive` 的 static+dynamic、`launcher` / `regen_loader` dynamic、`part_fabricating_recipe`）
+- ✅ 7 个缺失 schema 到位（`track_controller` / `track_driver` 的 static+dynamic、`launcher` / `regen_loader` dynamic、`part_fabricating_recipe`）
 - ✅ `scripts/gen-field-specs.js`（codegen；按 §5.2 的类型模型生成 26 种，含 provenance；`--check` 可做漂移检查）
 - ✅ `scripts/audit-stats.js`（数字审计；47 项基线，输出与 §2 一致）
 - ✅ `test/schema/field_specs.test.js`（生成物逐字节同步、26 种类型、关键字段、required map、容器/内部字段、副作用表、provenance 共 8 个测试）
@@ -1235,7 +1246,7 @@ bun test test/schema/field_specs.test.js
 - D12 的 6 个字段补齐已完成（`hit_box.module`、`launcher.fire_animation`、`regen_loader.belt_label`、`weapon_controller` 3 个 HUD layout；Codec + registry + 面板，`missing_fields` 已清空）
 - **D18 已完成**：5 个 WIP 类型从 Codec / registry / allowlist / 内置内容包删除（`extra_types` 为空，Codec 22→17）
 - **D19 已完成**：registry 默认目标、`signal_target_options`、`App.vue.js` 兜底、`signal_graph` 特殊节点、`RESERVED_SIGNAL_NAMES` 全部改为 `local`/`global`；`signal_target_options` 补交互区
-- **D13 已完成**：`track_controller` / `track_drive` 补进 Codec / registry / 面板；`missing_types` 清空，Codec 与 schema 均为 19
+- **D13 已完成**：`track_controller` / `track_driver` 补进 Codec / registry / 面板；`missing_types` 清空，Codec 与 schema 均为 19
 - `generateDefaultName('sub_part')` 使用 `context.namespace`
 
 **P2 交付（2026-10-21）**：
@@ -1413,9 +1424,9 @@ test/
 | D31 | 命名空间可编辑 | 子零件 / 连接点 / 交互区 / 子系统的 key 同时是翻译键，命名空间由创作者在面板里编辑（两段式键名控件）；`machine_max` 是模组共享词表，跨包引用合法，`non_canonical_key` 退役。内容包命名空间由包内一级目录决定（`openContentPack().namespaces`），与 `meta.id` 无关；`loadConfig` 按目录纠正旧值，迁移不改写作者选的命名空间 | **用户**（2026-11-19） |
 | D32 | 新建实体的默认命名空间 | **`machine_max`**（共享词汇），四类实体一致：`sub_part.machine_max.main` / `connector.machine_max.<骨骼名>` / `interact.machine_max.<骨骼名>` / `subsystem.machine_max.<类型短名>`。与本包导出命名空间（`config.namespace`，决定导出目录与图标地址）**是两个概念**：`ops.shared.namespaceOf()` 取后者，`defaultKeyNamespace()` / `core/naming.js` 的 `DEFAULT_NAMESPACE` 取前者。作者可在键名控件里改成导出命名空间或任一依赖包的命名空间（候选来自 `content_pack_manager.namespaceCandidates()`）。依据是上游车辆包的实际用法：连接点 93% 落 `machine_max`（7 包共用 87 个名字，其中 64 个跨包复用），子系统与交互区的本包命名空间是尚未迁移的存量 | **用户**（2026-11-19："subsystem 也会尽可能复用 mm 的 ns，所以默认给 mm 的 ns"） |
 | D33 | lang 生成器的共享词条跳过规则 | 键的命名空间是 `machine_max` **且内置包 lang 已提供中英两条译名** → 不写进本包 `lang/*.json`；否则照写。理由：模组侧按 HashMap 迭代顺序合并各命名空间 lang，本包写同名 mm 键会用 `_toDisplayName` 的直译随机盖掉内置译文；而作者自造的 mm 名字内置包没有，不写就没有译名。判断依据是构建注入的 `__BUILTIN_LANG__`（`src/core/builtin_lang.js`） | **实现**（2026-11-19，替代 D31 里"按完整键原样输出"的旧口径） |
-| D34 | 信号目标的作用域与合法目标 | 具名信号目标（`signal_targets` / `control_outputs` / `speed_outputs` / `gear_outputs` / `clutch_outputs` / `ammo_discovery_targets` / `camera_discovery_targets` 等）在**整个 Part（同变体全部子零件）**内解析，合法目标是子系统或连接点，以及 `local` / `global`；交互区**不是**合法接收者（`InteractBox` 只实现 `ISignalSender`，上游记 ERROR 并丢弃这一跳），面板候选不再提供它，存量写法报 warning `interact_box_as_signal_target`。其余配置引用（`power_output` / `power_outputs` 的 key / `power_target` / `hit_boxes[*].subsystem` / `subsystems[*].connector`）仍只在所属子零件内解析。名字的唯一性同样按 Part 判：三类名字共用一套命名空间，新增 / 导入 / 改名都在写入前用 `naming.findNamedEntry` 跨子零件查重（上游解码期重名即抛 `PackContentException`，整份定义双端消失） | **用户**（2026-11-19："现在 mm 侧支持同 part 内寻址了…也应允许指向连接点"）+ 上游 `ISignalSender#setTargetFromNames` / `VariantAttr#validateUniqueNames` |
+| D34 | 信号目标的作用域与合法目标 | 具名信号目标（`signal_targets` / `control_outputs` / `speed_outputs` / `gear_outputs` / `clutch_outputs` / `ammo_discovery_targets` / `camera_discovery_targets` 等）在**整个 Part（同变体全部子零件）**内解析，合法目标是子系统或连接点，以及 `local` / `global`；交互区**不是**合法接收者（`InteractBox` 只实现 `ISignalSender`，上游记 ERROR 并丢弃这一跳），面板候选不再提供它，存量写法报 warning `interact_box_as_signal_target`。碰撞箱子系统关联（`hit_boxes[*].subsystem`）在同一个 Part（同变体全部子零件）内解析：只接子系统，命中箱几何仍属于自身子零件，面板候选来自整个变体的子系统并按跨子零件追加短名。其余配置引用（`power_output` / `power_outputs` 的 key / `power_target` / `subsystems[*].connector`）仍只在所属子零件内解析。名字的唯一性同样按 Part 判：三类名字共用一套命名空间，新增 / 导入 / 改名都在写入前用 `naming.findNamedEntry` 跨子零件查重（上游解码期重名即抛 `PackContentException`，整份定义双端消失） | **用户**（2026-11-19："现在 mm 侧支持同 part 内寻址了…也应允许指向连接点"）+ 上游 `ISignalSender#setTargetFromNames` / `VariantAttr#validateUniqueNames` |
 | D35 | 视点发现表（`camera_discovery_targets`）的校验口径 | 与信号目标同域（整个 Part），但只认 `machine_max:camera` / `machine_max:sight` 终端；频道不能写 `camera_sight`（视点未声明时的默认值，等于全车所有视点），广播频道必须被某台视点的 `discovery_inputs` 声明。三条都是 warning（不阻断导出）：上游三种失效都只表现为"少一个视角"、没有日志，插件只能提示不能判死。上游 `content-check.gradle` 第 16 节按同一口径检查内容包 | **实现**（2026-11-19，随上游 `e48a275c` 的 `camera_discovery_targets` 引入） |
-| D36 | 动画关节执行器与 Advanced 连接点 | `machine_max:joint_driver` 是正式类型：安装级只有 `definition` 与 `connector`（指向同子零件的高级连接点），型号静态属性决定 `rotation_order` 与参与驱动的 `axes`。上游 `JointDriverSubsystemAttr.validate` 与 wheel_driver / track_drive / turret_driver 共用 `requireAdvancedConnector`：连接点不存在或不是 Advanced 都抛 `PackContentException`，整份零件定义在双端消失。因此插件补 error `subsystem_connector_not_advanced`（连接点存在、型号可解析、但不是 Advanced），面板的连接点下拉对需要连接点的类型只列 Advanced（已选的 Simple 仍显示并标注原因）；连接点缺失 / 型号缺失继续由 `dangling_signal_target` / `definition_ref_missing` 报 | **实现**（2026-11-24，随上游 `4fcd56e6` 的 `joint_driver` 引入） |
+| D36 | 动画关节执行器与 Advanced 连接点 | `machine_max:joint_driver` 是正式类型：安装级只有 `definition` 与 `connector`（指向同子零件的高级连接点），型号静态属性决定 `rotation_order` 与参与驱动的 `axes`。上游 `JointDriverSubsystemAttr.validate` 与 wheel_driver / track_driver / turret_driver 共用 `requireAdvancedConnector`：连接点不存在或不是 Advanced 都抛 `PackContentException`，整份零件定义在双端消失。因此插件补 error `subsystem_connector_not_advanced`（连接点存在、型号可解析、但不是 Advanced），面板的连接点下拉对需要连接点的类型只列 Advanced（已选的 Simple 仍显示并标注原因）；连接点缺失 / 型号缺失继续由 `dangling_signal_target` / `definition_ref_missing` 报 | **实现**（2026-11-24，随上游 `4fcd56e6` 的 `joint_driver` 引入） |
 | D37 | 锁扣连接点独占约束与状态输出 | `machine_max:coupler` 的安装级字段为 `definition`、`connector` 和可选的 `state_outputs` 信号表；状态输出按整个 Part 解析，锁止静态参数仍在型号定义中。`connector` 走 Advanced 校验；上游 `CouplerSubsystemAttr.validate` 另外拒绝两件事，都抛 `PackContentException`（整份零件定义双端消失）：① 主动端绑到 `internal: true` 的连接点——内部连接点按定义永久、不可解扣，与锁扣语义互斥，报 error `subsystem_connector_internal`；② 同子零件内两个锁扣抢同一个高级连接点——主动端按连接点名唯一，报 error `subsystem_connector_shared`（指后声明的那一个并点出先占者）。作用域是子零件：车体一处装四扇门的锁扣，各绑各的连接点即合法。吸附范围 / 锁止窗口 / 分离冲量都在型号静态属性里，实例上没有对应字段 | **实现**（连接点约束随上游 `38b90f8e` 引入；`state_outputs` 随当前快照适配） |
 | D38 | basic_ai 目标关系表搬家后的处理 | 上游 `4fecc6f7` 把 `orient.target_relations` 从安装属性搬到型号静态属性，实例上只剩 `definition` + `aim_outputs`。插件跟着删掉安装级的 `orient` 字段与规则表编辑器，**保留**旧工程里的残值（宽松解码原样留在内部树与工程文件，不静默删作者数据），但不导出（`BasicAiCodec.encode` 不写未知键，上游 `RecordCodecBuilder` 同样忽略它），并由 `collectIssues` 报 warning `basic_ai_orient_legacy` 指路「抄进型号定义」。理由：数据没坏、只是语义搬了家，挡导出没有意义；而规则表已经写不进零件 JSON，不给提示就等于让作者以为它还生效 | **实现**（2026-12-03，随上游 `4fecc6f7` 的静态属性迁移） |
 | Q1 | 内容包定义 JSON | 只读，不纳入业务层 | 用户 |
@@ -1581,6 +1592,8 @@ function canonicalSubPartKey(key, ns, usedKeys, usedNames) {
 - 导出被 `canExport` 拦下（`unknown_type` / `subsystem_type_unknown`），不会写出模组加载不了的零件。
 
 **不自动换算**：`regen_loader` 的旧字段（配弹表、发现输出）与弹药架的 `belt_definition` 没有一一对应关系，自动迁移只能靠猜。条目保留原样，作者决定删掉还是按新类型重建（`ops.subsystem.deleteSubsystem` 与 `renameSubsystem` 都不需要类型元数据，未知类型的条目也能删、能改名）。
+
+**无损改名的解码别名**：`machine_max:track_drive` 是上游 `SubsystemKinds` 的遗留类型别名，语义与 `machine_max:track_driver` 完全相同。`core/subsystem_aliases.js` 集中登记该别名与内置旧型号 ID `machine_max:track_drive_heavy` → `machine_max:track_driver_heavy`：`Codec.dispatch` 的 `aliases` 让严格与宽松两个子系统 Codec 在 decode 时归一为规范类型、encode 始终输出规范 ID，规范登记表仍只有 26 条；`TrackDriverCodec` 对 `definition` 字段的旧内置 ID 做同样的双向归一（自定义定义 ID 不改写），所以导入旧 part JSON 时也会得到规范值；`core/config.js` 的 `normalizeLegacyPlaceholders` 在工程加载时同时规范化类型与内置旧型号 ID，原文不被修改。它不属于退役类型，不登记进 `RETIRED_TYPES`，校验与导出看到的已是规范值；真正未知或已退役的类型仍走上两段的保留与拦截。
 
 **测试**：`test/core/config.test.js`（加载保留 + 严格链路不回退）、`test/codec/codec_contract.test.js`（两个实例的严格性差异与已登记类型等价）、`test/core/validation_types.test.js`（问题码与文案）、`test/services/export.test.js`（闸门与去重），见 §11 #28。
 

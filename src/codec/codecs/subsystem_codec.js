@@ -8,6 +8,10 @@
 // 参考: docs/08-序列化反序列化-Codec体系重构.md
 
 const { Codec } = require('../Codec.js');
+const {
+    LEGACY_SUBSYSTEM_TYPE_ALIASES,
+    canonicalSubsystemDefinitionId,
+} = require('../../core/subsystem_aliases.js');
 
 // ==================== 第一批（7 种）====================
 
@@ -350,15 +354,36 @@ const TrackControllerCodec = Codec.record({
 });
 
 /**
- * TrackDriveCodec — 履带驱动
+ * TrackDriverCodec — 履带驱动
  * 字段: definition, connector, speed_outputs, force_outputs
+ *
+ * 规范类型 ID 是 machine_max:track_driver；旧 ID machine_max:track_drive 由 dispatch
+ * 的 aliases 参数解析到同一张登记（只用于解码，写出一律规范 ID）。
  */
-const TrackDriveCodec = Codec.record({
+const TrackDriverCodec = Codec.record({
     definition:     Codec.STRING.field(),
     connector:      Codec.STRING.field(),
     speed_outputs:  Codec.map(Codec.STRING, Codec.STRING.list()).default({}),
     force_outputs:  Codec.map(Codec.STRING, Codec.STRING.list()).default({}),
 });
+// 内置履带驱动型号随类型一起更名为 machine_max:track_driver_heavy。旧内容 / 旧工程
+// 引用旧内置 ID 时在 decode 归一、写出规范 ID；只改写内置旧 ID，自定义型号保持原样。
+const decodeTrackDriverFields = TrackDriverCodec.decode;
+TrackDriverCodec.decode = function (raw, path) {
+    var decoded = decodeTrackDriverFields.call(this, raw, path);
+    if (decoded && typeof decoded.definition === 'string') {
+        decoded.definition = canonicalSubsystemDefinitionId(decoded.definition);
+    }
+    return decoded;
+};
+const encodeTrackDriverFields = TrackDriverCodec.encode;
+TrackDriverCodec.encode = function (obj, path) {
+    if (obj && typeof obj.definition === 'string') {
+        var canonical = canonicalSubsystemDefinitionId(obj.definition);
+        if (canonical !== obj.definition) obj = Object.assign({}, obj, { definition: canonical });
+    }
+    return encodeTrackDriverFields.call(this, obj, path);
+};
 
 /**
  * BasicAiCodec — 基础 AI（上游 2026-12 由无人炮手抽象）
@@ -402,7 +427,7 @@ const SUBSYSTEM_CODECS = {
     'machine_max:ammo_rack':            AmmoRackCodec,
     'machine_max:ammo_loader':          AmmoLoaderCodec,
     'machine_max:track_controller':     TrackControllerCodec,
-    'machine_max:track_drive':          TrackDriveCodec,
+    'machine_max:track_driver':         TrackDriverCodec,
     'machine_max:reactive_armor':       ReactiveArmorCodec,
     'machine_max:warhead':              WarheadCodec,
     'machine_max:basic_ai':             BasicAiCodec,
@@ -417,7 +442,9 @@ const SUBSYSTEM_CODECS = {
  * 未知 type 一律报错。导入 part JSON（doc/shapes.js）与导出编码走这个实例：
  * 写出一个模组不认识的类型没有意义，宁可在写入前拒绝。
  */
-const SubsystemDispatchCodec = Codec.dispatch('type', SUBSYSTEM_CODECS);
+const SubsystemDispatchCodec = Codec.dispatch('type', SUBSYSTEM_CODECS, {
+    aliases: LEGACY_SUBSYSTEM_TYPE_ALIASES,
+});
 
 /**
  * SubsystemLoadCodec — 工程加载专用（onUnknown: 'keep'）
@@ -429,7 +456,10 @@ const SubsystemDispatchCodec = Codec.dispatch('type', SUBSYSTEM_CODECS);
  *
  * 只用读盘（core/config.js 的 ensureDefaults）。写入链路继续用严格实例。
  */
-const SubsystemLoadCodec = Codec.dispatch('type', SUBSYSTEM_CODECS, { onUnknown: 'keep' });
+const SubsystemLoadCodec = Codec.dispatch('type', SUBSYSTEM_CODECS, {
+    onUnknown: 'keep',
+    aliases: LEGACY_SUBSYSTEM_TYPE_ALIASES,
+});
 
 // ==================== 导出 ====================
 
@@ -459,7 +489,7 @@ if (typeof module !== 'undefined' && module.exports) {
         AmmoRackCodec,
         AmmoLoaderCodec,
         TrackControllerCodec,
-        TrackDriveCodec,
+        TrackDriverCodec,
         ReactiveArmorCodec,
         WarheadCodec,
         BasicAiCodec,

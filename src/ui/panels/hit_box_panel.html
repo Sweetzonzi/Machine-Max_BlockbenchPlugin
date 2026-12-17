@@ -55,9 +55,9 @@
             <input type="number" class="mm-input" :value="config.thickness" @change="onFieldChange('thickness', parseFloat($event.target.value) || 1)" step="1" min="0" />
         </div>
         <div class="mm-field" :class="fieldClass('subsystem')">
-            <label title="关联子系统名称，碰撞箱受伤时该子系统同步受伤">关联子系统</label>
+            <label title="关联子系统名称，碰撞箱受伤时该子系统同步受伤；可关联同零件其它子零件上的子系统">关联子系统</label>
             <select class="mm-select" :value="config.subsystem || ''" @change="onFieldChange('subsystem', $event.target.value || '')">
-                <option v-for="(label, key) in subsystemOptions" :key="key" :value="key">{{ label }}</option>
+                <option v-for="option in subsystemOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
         </div>
         <div class="mm-field" :class="fieldClass('module')">

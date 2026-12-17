@@ -197,7 +197,14 @@ function renameElementKey(config, options, container, scope, label) {
     var renamed = null;
     var mp = shared.markersPort();
     runConfigEdit(label, function () {
-        renamed = doc.refs.renameRefs(config, { kind: scope, oldKey: oldKey, newKey: newKey });
+        renamed = doc.refs.renameRefs(config, {
+            kind: scope,
+            oldKey: oldKey,
+            newKey: newKey,
+            partId: partId,
+            variantName: variantName,
+            subPartKey: spKey,
+        });
         var node = map[oldKey];
         shared.delProp(map, oldKey);
         shared.setProp(map, newKey, node);

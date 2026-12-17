@@ -188,6 +188,9 @@ function renameSubsystem(config, options) {
             kind: 'subsystem',
             oldKey: oldKey,
             newKey: newKey,
+            partId: partId,
+            variantName: variantName,
+            subPartKey: spKey,
         });
         var node = sp.subsystems[oldKey];
         shared.delProp(sp.subsystems, oldKey);

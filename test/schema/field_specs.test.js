@@ -21,7 +21,8 @@ describe('field_specs.generated.js', () => {
         expect(Object.keys(generated.SPECS.subsystem).length).toBe(26);
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:reactive_armor');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:track_controller');
-        expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:track_drive');
+        expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:track_driver');
+        expect(Object.keys(generated.SPECS.subsystem)).not.toContain('machine_max:track_drive');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:regen_ammo_rack');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:ammo_rack');
         expect(Object.keys(generated.SPECS.subsystem)).toContain('machine_max:ammo_loader');

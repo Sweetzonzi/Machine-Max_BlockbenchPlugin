@@ -485,10 +485,11 @@ function buildMarkerCleanup(kind, ctx) {
 /**
  * 收集本次投影后的断裂配置引用。
  *
- * 作用域与 `refs.resolveConfigRefs` 一致：信号目标是整个 Part（同变体全部子零件），
- * 其它引用只看所属子零件。整件投影时同一变体的兄弟子零件由 `ctx.siblingSubParts` 传入
- * （`doc.apply` / `ops.shared.applyProjection` 从配置里取）；没传就退回「只有本次节点」，
- * 此时跨子零件的信号目标会判成断裂 —— 调用方有配置树时必须传。
+ * 作用域与 `refs.resolveConfigRefs` 一致：信号目标与碰撞箱子系统关联是整个 Part
+ * （同变体全部子零件），功率引用与子系统连接点只看所属子零件。整件投影时同一变体的
+ * 兄弟子零件由 `ctx.siblingSubParts` 传入（`doc.apply`、`ops.shared.applyProjection`
+ * 与 `ops.addInstance` 从配置里取）；没传就退回「只有本次节点」，此时跨子零件的引用会
+ * 判成断裂 —— 调用方有配置树时必须传。
  *
  * 命中交互区的信号目标不在这里拒绝：写入一个只发不收的目标仍能编码，由
  * `collectIssues` 报 `interact_box_as_signal_target`（导入不因它整件失败）。
@@ -505,8 +506,12 @@ function collectDanglingConfigRefs(kind, node, ctx, basePath) {
             return !!(table.subsystem[ref.target] || table.connector[ref.target]
                 || table.interact_box[ref.target]);
         }
-        // 非信号引用按类别限定目标种类（交互区一律不认，与 refs.resolveConfigRefs 同口径）
-        if (ref.kind === 'hit_box_subsystem') return !!ownTargets.subsystem[ref.target];
+        // 非信号引用按类别限定目标种类（交互区一律不认，与 refs.resolveConfigRefs 同口径）。
+        // 碰撞箱可关联同变体任一子零件的子系统；功率引用与子系统连接点仍限所属子零件。
+        if (ref.kind === 'hit_box_subsystem') {
+            var targets = partTargets || ownTargets;
+            return !!targets.subsystem[ref.target];
+        }
         if (ref.kind === 'connector') return !!ownTargets.connector[ref.target];
         return !!(ownTargets.subsystem[ref.target] || ownTargets.connector[ref.target]);
     }
@@ -678,7 +683,7 @@ function projectIn(definition, ctx) {
             return {
                 path: ref.path,
                 code: 'unresolved_config_ref',
-                expected: '同变体内的 subsystem / connector key（或 local / global）；功率与碰撞箱引用须落在同一子零件',
+                expected: '同变体内的 subsystem / connector key（或 local / global）；碰撞箱子系统可关联同变体任一子零件，功率引用与子系统连接点须落在同一子零件',
                 got: ref.target,
                 hint: '配置引用断裂，整件写入已拒绝',
             };

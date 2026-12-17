@@ -676,6 +676,74 @@ describe('ops.rename*', () => {
     });
 });
 
+describe('跨子零件碰撞箱关联的 ops 重命名 / 删除', () => {
+    const MAIN = 'sub_part.machine_max.main';
+    const GUN = 'sub_part.machine_max.gun';
+    const HB = '11111111-1111-1111-1111-111111111111';
+    const OLD = 'subsystem.machine_max.engine';
+
+    function crossRefFixture() {
+        const cfg = helpers.createConfig();
+        const variant = cfg.parts.hull.variants.default;
+        const main = variant.sub_parts[MAIN];
+        const gun = helpers.createSubPart({
+            start_bone: 'hatch',
+            interact_boxes: {},
+            connectors: {},
+            subsystems: {},
+        });
+        gun.hit_boxes[HB] = helpers.deepClone(main.hit_boxes[HB]);
+        gun.hit_boxes[HB].subsystem = OLD;
+        main.hit_boxes[HB].subsystem = OLD;
+        variant.sub_parts[GUN] = gun;
+        // 同名子系统 / 碰撞箱还出现在另一个变体与另一个零件，操作不得越界改写
+        cfg.parts.hull.variants.alt = helpers.deepClone(variant);
+        cfg.parts.other = helpers.deepClone(cfg.parts.hull);
+        return { cfg, variant, main, gun };
+    }
+
+    test('renameSubsystem 同步更新兄弟子零件上的命中箱，其它变体 / 零件不动', () => {
+        const { cfg, variant, main, gun } = crossRefFixture();
+        const NEW = 'subsystem.machine_max.engine_2';
+        const r = ops.renameSubsystem(cfg, {
+            partId: 'hull', variantName: 'default', spKey: MAIN, oldKey: OLD, newKey: NEW,
+        });
+        expect(r.ok).toBe(true);
+        expect(main.subsystems[OLD]).toBeUndefined();
+        expect(main.subsystems[NEW]).toBeTruthy();
+        expect(main.hit_boxes[HB].subsystem).toBe(NEW);
+        expect(gun.hit_boxes[HB].subsystem).toBe(NEW);
+        expect(r.renamed.some((x) => x.kind === 'hit_box_subsystem'
+            && x.path[5] === GUN && x.to === NEW)).toBe(true);
+        expect(variant.sub_parts[MAIN].hit_boxes[HB].subsystem).toBe(NEW);
+
+        const alt = cfg.parts.hull.variants.alt;
+        expect(alt.sub_parts[MAIN].hit_boxes[HB].subsystem).toBe(OLD);
+        expect(alt.sub_parts[GUN].hit_boxes[HB].subsystem).toBe(OLD);
+        expect(cfg.parts.other.variants.default.sub_parts[MAIN].hit_boxes[HB].subsystem).toBe(OLD);
+        expect(cfg.parts.other.variants.default.sub_parts[GUN].hit_boxes[HB].subsystem).toBe(OLD);
+    });
+
+    test('deleteSubsystem 清空本变体全部命中箱关联，其它变体 / 零件不动', () => {
+        const { cfg, variant, main, gun } = crossRefFixture();
+        const r = ops.deleteSubsystem(cfg, {
+            partId: 'hull', variantName: 'default', spKey: MAIN, ssKey: OLD,
+        });
+        expect(r.ok).toBe(true);
+        expect(variant.sub_parts[MAIN].subsystems[OLD]).toBeUndefined();
+        expect(main.hit_boxes[HB].subsystem).toBe('');
+        expect(gun.hit_boxes[HB].subsystem).toBe('');
+        const refs = r.cleaned_references.filter((x) => x.kind === 'hit_box_subsystem');
+        expect(refs.map((x) => x.path[5]).sort()).toEqual([GUN, MAIN].sort());
+
+        const alt = cfg.parts.hull.variants.alt;
+        expect(alt.sub_parts[MAIN].hit_boxes[HB].subsystem).toBe(OLD);
+        expect(alt.sub_parts[GUN].hit_boxes[HB].subsystem).toBe(OLD);
+        expect(cfg.parts.other.variants.default.sub_parts[MAIN].hit_boxes[HB].subsystem).toBe(OLD);
+        expect(cfg.parts.other.variants.default.sub_parts[GUN].hit_boxes[HB].subsystem).toBe(OLD);
+    });
+});
+
 describe('connector marker 迁移（docs/13 §15.2.1）', () => {
     test('两个 connector 共用 definition、不同 Locator，各自迁到自己的 key', () => {
         const cfg = helpers.createConfig();

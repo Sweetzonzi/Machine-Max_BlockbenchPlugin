@@ -141,6 +141,8 @@ function renameSubPart(config, options) {
             kind: 'sub_part',
             oldKey: oldKey,
             newKey: newKey,
+            partId: partId,
+            variantName: variantName,
         });
         var node = variant.sub_parts[oldKey];
         shared.delProp(variant.sub_parts, oldKey);

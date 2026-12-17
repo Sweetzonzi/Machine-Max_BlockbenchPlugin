@@ -9,7 +9,7 @@ const { SubPartCodec } = require('../../src/codec/codecs/sub_part_codec.js');
 const { HitBoxCodec } = require('../../src/codec/codecs/hit_box_codec.js');
 const { InteractBoxCodec } = require('../../src/codec/codecs/interact_box_codec.js');
 const { ConnectorCodec } = require('../../src/codec/codecs/connector_codec.js');
-const { SubsystemDispatchCodec } = require('../../src/codec/codecs/subsystem_codec.js');
+const { SubsystemDispatchCodec, SubsystemLoadCodec } = require('../../src/codec/codecs/subsystem_codec.js');
 const ssTypes = require('../../src/core/subsystem_types.js');
 
 const CODECS = {
@@ -418,10 +418,10 @@ describe('schema ↔ Codec 差异登记', () => {
         expect(sp.subsystems['subsystem.machine_max.light'].follow_animation).toBe(true);
     });
 
-    test('D13：track_controller / track_drive 已补齐', () => {
+    test('D13：track_controller / track_driver 已补齐', () => {
         expect(allow.missing_types).toEqual([]);
         expect(generated.SPECS.subsystem['machine_max:track_controller']).toBeTruthy();
-        expect(generated.SPECS.subsystem['machine_max:track_drive']).toBeTruthy();
+        expect(generated.SPECS.subsystem['machine_max:track_driver']).toBeTruthy();
 
         const controller = SubsystemDispatchCodec.decode({
             type: 'machine_max:track_controller',
@@ -430,18 +430,52 @@ describe('schema ↔ Codec 差异登记', () => {
         expect(controller.control_outputs).toEqual({});
         expect(controller.speed_outputs).toEqual({});
 
-        const drive = SubsystemDispatchCodec.decode({
-            type: 'machine_max:track_drive',
-            definition: 'machine_max:track_drive_heavy',
+        const driver = SubsystemDispatchCodec.decode({
+            type: 'machine_max:track_driver',
+            definition: 'machine_max:track_driver_heavy',
             connector: 'connector.machine_max.left_sprocket',
         });
-        expect(drive.speed_outputs).toEqual({});
-        expect(drive.force_outputs).toEqual({});
+        expect(driver.type).toBe('machine_max:track_driver');
+        expect(driver.speed_outputs).toEqual({});
+        expect(driver.force_outputs).toEqual({});
+        expect(SubsystemDispatchCodec.encode(driver).type).toBe('machine_max:track_driver');
 
         expect(ssTypes.getTypeDefaults('machine_max:track_controller').control_outputs)
             .toEqual({ car_control: [] });
-        expect(ssTypes.getTypeDefaults('machine_max:track_drive').force_outputs)
+        expect(ssTypes.getTypeDefaults('machine_max:track_driver').force_outputs)
             .toEqual({ track_force: ['local', 'global'] });
+    });
+
+    test('35f28e65e：track_drive 是只用于解码的遗留类型别名，写出统一为 track_driver', () => {
+        const legacy = {
+            type: 'machine_max:track_drive',
+            definition: 'machine_max:track_drive_heavy',
+            connector: 'connector.machine_max.left_sprocket',
+            speed_outputs: { track_speed: ['local'] },
+        };
+        const decoded = SubsystemDispatchCodec.decode(legacy);
+        expect(decoded.type).toBe('machine_max:track_driver');
+        expect(decoded.speed_outputs).toEqual({ track_speed: ['local'] });
+        expect(decoded.force_outputs).toEqual({});
+        expect(decoded.definition).toBe('machine_max:track_driver_heavy');
+        // 旧内置型号 ID 只在 decode 归一，自定义定义 ID 不改写
+        const custom = SubsystemDispatchCodec.decode(Object.assign({}, legacy, {
+            definition: 'mypack:track_drive_motor',
+        }));
+        expect(custom.definition).toBe('mypack:track_drive_motor');
+        // 规范值的 Codec 登记仍与 schema 一一对应，别名不占第二条登记
+        expect(Object.keys(SubsystemDispatchCodec.codecs)).not.toContain('machine_max:track_drive');
+        expect(SubsystemDispatchCodec.aliases['machine_max:track_drive'])
+            .toBe('machine_max:track_driver');
+
+        const encoded = SubsystemDispatchCodec.encode(legacy);
+        expect(encoded.type).toBe('machine_max:track_driver');
+        expect(encoded.definition).toBe('machine_max:track_driver_heavy');
+        expect(SubsystemLoadCodec.decode(legacy).type).toBe('machine_max:track_driver');
+        // 未登记的拼写仍是未知类型，不被别名规则误放行
+        expect(() => SubsystemDispatchCodec.decode({
+            type: 'machine_max:track_drives', definition: 'x',
+        })).toThrow('Unknown dispatch type');
     });
 
     test('D19：registry 默认信号目标是 local / global', () => {

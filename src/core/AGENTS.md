@@ -52,6 +52,7 @@ src/core/
 - **三类名字的唯一性按 Part 判**: 子系统 / 连接点 / 交互区的 key 在**单变体内唯一**（跨全部子零件，且共用一套命名空间）。`naming.findNamedEntry(variant, name, {subPartKey, excludeKey})` 是唯一实现（返回 `{subPartKey, kind, key}`），`validateNameUniqueness` / `ensureUniqueName` 与 ops 的新增、导入、改名都走它。违反该约束时上游解码抛 `PackContentException`，整份零件定义在双端消失（docs/13 §5.4、D34）。
 - **新建实体的键默认命名空间是 `machine_max`**: `naming.DEFAULT_NAMESPACE`（四类实体一致），与 `config.namespace`（导出命名空间，决定导出目录与图标地址）分开；作者的键名可改成导出命名空间或依赖包的命名空间，候选来自 `content_pack_manager.namespaceCandidates()`（docs/13 D32）。
 - **子系统类型退役**: 上游退役类型（如 `regen_loader`）后，把 id 加进 `subsystem_types.js` 的 `RETIRED_TYPES`（旧名 / 原因 / 替代类型）。工程里遗留的条目由加载链路整条保留、由 `collectIssues` 报 `subsystem_type_unknown`；不登记就只能按「未知类型」提示（docs/13 §15.3）。
+- **无损改名的解码别名**: 语义与字段不变的改名（`machine_max:track_drive` → `machine_max:track_driver`，以及内置旧型号 `machine_max:track_drive_heavy` → `machine_max:track_driver_heavy`）集中登记在 `core/subsystem_aliases.js`；`normalizeLegacyPlaceholders` 在 decode 前把旧工程规范成新 ID，`Codec.dispatch` 的 `aliases` 让严格 / 宽松解码同样归一。不登记进 `RETIRED_TYPES`，也不改写自定义型号 ID。
 - **归一化只碰空占位**: `normalizeLegacyPlaceholders` 把 `null` / `"null"` / 空数组当「未配置」；有内容的坏形状原样留着，由校验报错。悄悄改成 `{}` 等于删作者的数据（docs/13 §15.4）。
 
 ## Vue 2 响应式说明

@@ -17,7 +17,7 @@ const { refreshOutlinerIcons } = require('../mode/icons.js');
 const { showToast } = require('../utils/notify.js');
 const content_pack_manager = require('../core/content_pack_manager.js');
 const nameUtils = require('../utils/name_utils.js');
-const { buildSignalTargetOptions, buildPowerTargetOptions } = require('../utils/signal_target_options.js');
+const { buildSignalTargetOptions, buildPowerTargetOptions, buildHitBoxSubsystemOptions } = require('../utils/signal_target_options.js');
 const { collectAllIssues } = require('../services/issues.js');
 const { aggregate, resolveIssueLevel, filterFieldIssues } = require('../core/validation_types.js');
 var { showAddTagDialog, _hashTagColor } = require('./tag_dialog_helper.js');
@@ -520,13 +520,17 @@ const MM_MAIN_PANEL_OPTIONS = {
             return owner ? owner.spKey : '';
         },
         /**
-         * 碰撞箱所属子零件内的子系统映射（用于关联子系统下拉选择）
+         * 碰撞箱可关联的子系统候选：同变体全部子零件（命中箱可跨子零件关联），
+         * 只有子系统、没有 local/global 哨兵；跨子零件的候选 label 追加子零件短名。
          */
-        hitBoxParentSubsystems: function () {
-            var spKey = this.hitBoxParentSubPartKey;
-            if (!spKey || !this.currentVariant || !this.currentVariant.sub_parts) return {};
-            var sp = this.currentVariant.sub_parts[spKey];
-            return (sp && sp.subsystems) || {};
+        hitBoxAvailableSubsystems: function () {
+            void this.markerVersion.v;
+            if (!this.currentVariant || !this.currentVariant.sub_parts) return [];
+            return buildHitBoxSubsystemOptions(
+                this.currentVariant.sub_parts,
+                (this.config && this.config.namespace) || 'machine_max',
+                this.hitBoxParentSubPartKey
+            );
         },
         /**
          * 动态检测交互区所属子零件（沿父链向上遍历）

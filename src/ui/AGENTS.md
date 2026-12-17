@@ -67,6 +67,7 @@ src/ui/
 | 生成做旧贴图 | `dialogs/aging_texture_dialog.js` | 第一张源涂装从 Cube 面绑定自动识别；列表选中项只有在已绑定时才优先，无需额外点选。对话框内只勾选追加替换涂装。Cube 表面采样后生成 16 阶段；通过临时原生贴图层和图标离屏渲染预览当前模型，不依赖零件定义；确认后加入普通可编辑 Texture，不自动绑定 Cube；独立菜单命令从当前画布导出 PNG |
 | 定义查看对话框 | `components/definition_viewer.js` | `showDefinitionViewer()` — 5 个"查看定义"入口共用；列表 + 来源徽标 + 只读标记 + 统计条 |
 | 信号目标编辑器 | `components/SignalTargetEditor.vue.js` | SubsystemPanel / ConnectorPanel / InteractBoxPanel 复用；频道增删改、目标过滤去重。候选来自 `utils/signal_target_options.buildSignalTargetOptions(subParts, ns, currentSpKey)`，作用域是**整个变体**（跨子零件候选的 label 追加 ` · <子零件短名>`），交互区不进候选（只发不收）。`power_output` / `power_outputs` 的候选走同文件的 `buildPowerTargetOptions`（只含当前子零件、无 `local`/`global`），由 `SubsystemPanel` 的 `powerTargetOptions` prop 传入 |
+| 碰撞箱关联子系统 | `HitBoxPanel.vue.js` + `hit_box_panel.html` | `App.vue.js` 的 `hitBoxAvailableSubsystems` 经 `buildHitBoxSubsystemOptions(subParts, ns, 所属子零件)` 构建**整个变体**的子系统候选（只收子系统、无哨兵；跨子零件 label 追加 ` · <子零件短名>`），通过 `availableSubsystems` prop 传入。模块名候选按所选候选的 `type` 走 `ssTypes.getModules`，跨子零件关联同样生效 |
 | 终端字段校验标注 | `components/field_issues.js` | App 按 `byItem` / `bySubPart` / `byPartVariant` 切片传 `issue-list`；面板用 `fieldClass(field)` 标红，不显示原因文案 |
 | 定位器选择 | `components/LocatorPicker.vue.js` | 输入框 + datalist 提示 + 自由文本；不存在的值标红/黄但不拦截输入 |
 | 修改面板样式 | `../styles/mm_mode.css` | 所有类以 `mm-` 为前缀；CSS 自定义属性用于主题 |

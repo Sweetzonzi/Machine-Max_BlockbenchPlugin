@@ -63,11 +63,16 @@ function remove(config, path, opts) {
     var key = merged.segments[merged.segments.length - 1];
     var kind = result.kind;
     if (kind === 'sub_part' || kind === 'subsystem' || kind === 'connector' || kind === 'interact_box') {
-        var cleaned = refs.cleanDangling(config, {
-            kind: kind,
-            key: key,
-            target: key,
-        });
+        // 清理范围跟随被删节点：同一变体的信号与碰撞箱关联可跨子零件，功率引用只在本子零件
+        var removed = { kind: kind, key: key, target: key };
+        if (merged.segments[0] === 'parts') {
+            removed.partId = merged.segments[1];
+            if (merged.segments[2] === 'variants') {
+                removed.variantName = merged.segments[3];
+                if (merged.segments[4] === 'sub_parts') removed.subPartKey = merged.segments[5];
+            }
+        }
+        var cleaned = refs.cleanDangling(config, removed);
         result.cleaned_references = cleaned.cleaned_references;
     }
     return result;

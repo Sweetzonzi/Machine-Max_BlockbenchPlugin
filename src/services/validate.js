@@ -187,7 +187,7 @@ function _collectNameConflicts(partId, vName, subParts, problems) {
 /**
  * 子系统绑定的连接点必须是 Advanced。
  *
- * 上游 wheel_driver / track_drive / turret_driver / joint_driver / coupler 的
+ * 上游 wheel_driver / track_driver / turret_driver / joint_driver / coupler 的
  * `validate()` 都调 `requireAdvancedConnector`：连接点是 Simple 时抛
  * `PackContentException`，整份零件定义在双端消失。连接点不存在 /
  * 连接点型号定义不存在已由 dangling_signal_target / definition_ref_missing
@@ -287,7 +287,8 @@ function _collectCouplerIssues(partId, vName, spKey, subPart, problems) {
 /**
  * 配置引用完整性（docs/13 §5.4 / §4.3）：signal_targets / power_output /
  * power_target / power_outputs 的 key / hit_box.subsystem / connector 等
- * 必须指向真实条目（信号目标是整个 Part 域，其余同子零件）或 local/global。
+ * 必须指向真实条目：信号目标与碰撞箱子系统关联在整个 Part（同变体全部子零件）内解析，
+ * 功率引用与子系统连接点同子零件；信号目标另放行 local/global。
  *
  * @param {Object} config
  * @param {string} partId
@@ -308,7 +309,9 @@ function _collectDanglingRefs(config, partId, vName, spKey, problems) {
             + (ref.kind === 'signal_target'
                 // 具名目标的解析域是整个 Part（上游 setTargetFromNames 遍历全部 subParts）
                 ? '在本零件（同变体的全部子零件）内找不到同名的子系统或连接点，也不是 local/global'
-                : '在同子零件内找不到同名条目（该引用只在所属子零件内解析）'),
+                : (ref.kind === 'hit_box_subsystem'
+                    ? '在本零件（同变体的全部子零件）内找不到同名的子系统（碰撞箱可关联任一子零件上的子系统）'
+                    : '在同子零件内找不到同名条目（该引用只在所属子零件内解析）')),
             _pathOfRef(ref, partId, vName, spKey)
         ));
     });
@@ -366,7 +369,7 @@ function _pathOfRef(ref, partId, vName, spKey) {
  * @param {string} spKey
  * @param {string} hbKey - 碰撞箱 key（骨骼 UUID）
  * @param {object} hb - 碰撞箱配置
- * @param {object} subsystems - 同一子零件的子系统实例表
+ * @param {object} subsystems - 同一变体全部子零件的子系统实例表（碰撞箱可跨子零件关联）
  * @param {Array} problems
  */
 function _collectModuleIssue(partId, vName, spKey, hbKey, hb, subsystems, problems) {
@@ -717,6 +720,17 @@ function collectIssues(config) {
 
             var subParts = _isObject(variant.sub_parts) ? variant.sub_parts : {};
             var spKeys = Object.keys(subParts);
+            // 碰撞箱的 subsystem 在整件范围解析：模块校验按整个变体的安装表取关联实例
+            var variantSubsystems = Object.create(null);
+            spKeys.forEach(function (variantSpKey) {
+                var variantSp = subParts[variantSpKey];
+                if (!_isObject(variantSp) || !_isObject(variantSp.subsystems)) return;
+                Object.keys(variantSp.subsystems).forEach(function (ssKey) {
+                    if (!Object.prototype.hasOwnProperty.call(variantSubsystems, ssKey)) {
+                        variantSubsystems[ssKey] = variantSp.subsystems[ssKey];
+                    }
+                });
+            });
             if (spKeys.length === 0) {
                 problems.push(_makeProblem(
                     'error', CODES.MISSING_REQUIRED, '零件 "' + partId + '" 变体 "' + vName + '"：未定义子零件',
@@ -783,7 +797,7 @@ function collectIssues(config) {
                             _mkPath('hit_box', partId, vName, spKey, hbKey, hbKey, 'material')
                         ));
                     }
-                    _collectModuleIssue(partId, vName, spKey, hbKey, hb, subsystems, problems);
+                    _collectModuleIssue(partId, vName, spKey, hbKey, hb, variantSubsystems, problems);
                 }
 
                 // 交互区门控表达式：旧逻辑枚举值提醒改写（上游改成 MoLang 表达式）

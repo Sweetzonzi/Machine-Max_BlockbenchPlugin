@@ -14,6 +14,7 @@ const { VariantCodec } = require('../codec/codecs/variant_codec.js');
 const { SubPartCodec } = require('../codec/codecs/sub_part_codec.js');
 const { HitBoxCodec } = require('../codec/codecs/hit_box_codec.js');
 const { createLogger } = require('../utils/logger.js');
+const { canonicalSubsystemType, canonicalSubsystemDefinitionId } = require('./subsystem_aliases.js');
 
 /** 模块日志 */
 var log = createLogger('Config');
@@ -237,6 +238,13 @@ function normalizeConnector(connector) {
 }
 
 function normalizeSubsystem(subsystem) {
+    if (subsystem && typeof subsystem === 'object' && !Array.isArray(subsystem)) {
+        // 上游把履带驱动改名为 track_driver，旧类型 ID 只作解码别名：加载时
+        // 直接规范成新 ID，后续校验 / 编码 / 面板都只处理规范值。旧工程引用
+        // 已更名的内置型号时一并迁移；自定义包的型号 ID 保持原样。
+        subsystem.type = canonicalSubsystemType(subsystem.type);
+        subsystem.definition = canonicalSubsystemDefinitionId(subsystem.definition);
+    }
     REQUIRED_STRING_FIELDS.forEach(function (field) {
         normalizeStringField(subsystem, field);
     });

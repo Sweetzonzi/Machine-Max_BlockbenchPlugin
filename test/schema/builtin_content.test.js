@@ -32,8 +32,9 @@ describe('builtin 内容包同步', () => {
         expect(files).toHaveLength(71);
         expect(fs.existsSync(path.join(SUB, 'track_controller', 'track_controller_standard.json')))
             .toBe(true);
-        expect(fs.existsSync(path.join(SUB, 'track_drive', 'track_drive_heavy.json')))
+        expect(fs.existsSync(path.join(SUB, 'track_driver', 'track_driver_heavy.json')))
             .toBe(true);
+        expect(fs.existsSync(path.join(SUB, 'track_drive'))).toBe(false);
         expect(fs.existsSync(path.join(SUB, 'joint_driver', 'rotation_joint_driver.json')))
             .toBe(true);
         expect(fs.existsSync(path.join(SUB, 'joint_driver', 'rotation_joint_driver_heavy.json')))
@@ -66,7 +67,7 @@ describe('builtin 内容包同步', () => {
         expect(fs.existsSync(path.join(SUB, 'sight', 'gunner_sight_dual_stb.json'))).toBe(true);
     });
 
-    test('连接点已同步（含通用 X/Y 轴铰链），track_drive 默认控制频道并入 car_control', () => {
+    test('连接点已同步（含通用 X/Y 轴铰链），track_driver 默认控制频道并入 car_control', () => {
         const connectors = fs.readdirSync(path.join(ROOT, 'connectors'))
             .filter((name) => name.endsWith('.json'));
         expect(connectors).toHaveLength(29);
@@ -94,7 +95,9 @@ describe('builtin 内容包同步', () => {
         expect(Object.keys(hingeY.joint_attrs)).toEqual(['yr']);
 
         const driveRaw = fs.readFileSync(
-            path.join(SUB, 'track_drive', 'track_drive_heavy.json'), 'utf8');
+            path.join(SUB, 'track_driver', 'track_driver_heavy.json'), 'utf8');
+        expect(driveRaw).toContain('"machine_max:track_driver"');
+        expect(driveRaw).not.toContain('"machine_max:track_drive"');
         expect(driveRaw).toContain('"car_control"');
         expect(driveRaw).not.toContain('"track_control"');
     });
@@ -317,7 +320,9 @@ describe('builtin 内容包同步', () => {
                 'joint_driver_static_attr.schema.json'));
             expect(Object.keys(jointStatic.properties.axes.properties))
                 .toEqual(['X', 'Y', 'Z', 'XR', 'YR', 'ZR']);
+            // a9f2ab820：Bullet 的外旋顺序默认 XYZ，对应 Blockbench 的内旋 ZYX
             expect(jointStatic.properties.rotation_order.enum).toContain('ZYX');
+            expect(jointStatic.properties.rotation_order.default).toBe('XYZ');
         }
 
         const joint = readJsonc(path.join(SUB, 'joint_driver', 'rotation_joint_driver.json'));

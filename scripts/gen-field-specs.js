@@ -186,7 +186,17 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //              资源位置列表（最多 4 条），属型号可编辑字段，26 种类型的 SPECS 各多一项。
 //              新增的 `particles.schema.json` 与内容侧的
 //              `particles/burning_smoke.particle.json` 一并进入快照，粒子定义不进 SPECS。
-const UPSTREAM_REVISION = '325ea0f11';
+//   35f28e65e — 履带驱动统一为 `track_driver`：动态与静态 schema 文件、`$id`、`const`
+//              与 `subsystem_dynamic_attr` / `subsystem_static_attr` 的类型枚举和条件分发
+//              全部改名，`track_controller` 的示例信号目标同步为 `left_track_driver` /
+//              `right_track_driver`。field_specs 的子系统键由 `machine_max:track_drive`
+//              改为 `machine_max:track_driver`，可编辑字段仍为 definition / connector /
+//              speed_outputs / force_outputs。同批进快照的还有命中箱 subsystem 的说明
+//              （可关联同变体任一 SubPart）、projectile 的爆炸光照 near radius（型号
+//              定义数据）、joint_driver 静态 rotation_order 的默认值与语义说明；后两者
+//              不进 SPECS。内置包同步该提交的履带驱动定义 / 译名、上游粒子重制和
+//              control_groups 更新。
+const UPSTREAM_REVISION = '35f28e65e';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;

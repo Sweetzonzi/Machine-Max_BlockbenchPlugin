@@ -166,7 +166,7 @@ config
 | `part` | `PartCodec` | `read_node` | `import_part` | `remove_node` |
 | `variant` | `VariantCodec` | `read_node` | `import_variant` | `remove_node` |
 | `sub_part` | `SubPartCodec` | `read_node` | `import_sub_part` | `remove_node` |
-| `subsystem` | `SubsystemDispatchCodec`（**26 种**，`type` 形如 `machine_max:engine`；D18 已删除 5 个 WIP，D13 已补 `track_controller`/`track_drive`；与上游 builtin 一致，见 docs/13 §3.2） | `read_node` | `import_subsystem` / `add_instance` | `remove_node` |
+| `subsystem` | `SubsystemDispatchCodec`（**26 种**，`type` 形如 `machine_max:engine`；D18 已删除 5 个 WIP，D13 已补 `track_controller`/`track_driver`；与上游 builtin 一致，见 docs/13 §3.2） | `read_node` | `import_subsystem` / `add_instance` | `remove_node` |
 | `hit_box` | `HitBoxCodec` | `read_node` | `add_instance` | `remove_node` |
 | `interact_box` | `InteractBoxCodec` | `read_node` | `add_instance` | `remove_node` |
 | `connector` | `ConnectorCodec` | `read_node` | `add_instance` | `remove_node` |
@@ -542,7 +542,7 @@ machine_max_bb_plugin_validate
 
 `power_output` 必须是同一子零件内的**完整 key**（这里是 `subsystem.machine_max.transmission_main` 或某个 `connector.<ns>.<name>`），否则返回 `unresolved_config_ref`。
 
-**引用作用域**（docs/13 §5.4 / D34）：`signal_targets` 系列（`signal_targets` / `control_outputs` / `speed_outputs` / `gear_outputs` / `clutch_outputs` / `ammo_discovery_targets` / `camera_discovery_targets` 等）在整个 Part（同变体全部子零件）内解析，目标可以是任一子零件的子系统或连接点，也可以是 `local` / `global`；写成 `interact.*` 能被解码，但交互区只发不收（`validate` 报 warning `interact_box_as_signal_target`）。其余引用（`power_output` / `power_outputs` 的 key / `power_target` / `hit_box.subsystem` / `subsystem.connector`）只在所属子零件内解析。
+**引用作用域**（docs/13 §5.4 / D34）：`signal_targets` 系列（`signal_targets` / `control_outputs` / `speed_outputs` / `gear_outputs` / `clutch_outputs` / `ammo_discovery_targets` / `camera_discovery_targets` 等）在整个 Part（同变体全部子零件）内解析，目标可以是任一子零件的子系统或连接点，也可以是 `local` / `global`；写成 `interact.*` 能被解码，但交互区只发不收（`validate` 报 warning `interact_box_as_signal_target`）。碰撞箱子系统关联（`hit_box.subsystem`）同样在整个 Part（同变体全部子零件）内解析，只接子系统；命中箱几何仍属于自身子零件。其余引用（`power_output` / `power_outputs` 的 key / `power_target` / `subsystem.connector`）只在所属子零件内解析。
 
 **例 4：批量把三个子零件的质量砍半**
 
@@ -566,7 +566,7 @@ validate   { only_introduced: true }
 | `apply_patch` | 一次调用改多个节点、一条撤销记录（跨节点批量） | `docs/13` 的投影 + 事务嵌套；先有 §11.3 的稳定性 |
 | `signal_graph` | 导出信号拓扑（nodes/edges），审查 SignalChannel 路由 | 复用 `extractSignalGraph`（[src/lib/signal_graph.js:23](../src/lib/signal_graph.js)） |
 | `hit_box`/`interact_box`/`connector` 整件通道 | 三小件也能整件替换 | 先解决 key↔UUID 投影的易用性（决策 D9 的回访点） |
-| `track_controller` / `track_drive` 支持 | 与上游 builtin 对齐（当前 26 种） | **已完成（D13）**：Codec、`subsystem_types.js` 与面板动态字段已补齐；D18 删除 5 个 WIP 后 Codec 17，补完 `track_*` 当时回到 19 |
+| `track_controller` / `track_driver` 支持 | 与上游 builtin 对齐（当前 26 种） | **已完成（D13）**：Codec、`subsystem_types.js` 与面板动态字段已补齐；D18 删除 5 个 WIP 后 Codec 17，补完 `track_*` 当时回到 19 |
 | 修改前快照对比 | 编辑前后整树 diff，供 AI 自查 | 复用 `doc/projection` + diff |
 
 ---

@@ -7,7 +7,7 @@
 //
 // P1 仅登记真实缺口；D12（P2）补齐后必须删除 missing_fields，D13 补齐后
 // 删除 missing_types，D18（P2）删除 WIP 类型后删除 extra_types。
-// D13 已完成：track_controller / track_drive 已进 Codec 与 registry，missing_types 为空。
+// D13 已完成：track_controller / track_driver 已进 Codec 与 registry，missing_types 为空。
 
 'use strict';
 

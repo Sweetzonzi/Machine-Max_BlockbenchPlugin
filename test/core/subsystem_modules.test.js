@@ -35,6 +35,42 @@ function configWithHitBox(typeId, moduleName, extraFields) {
 /** 发射器实例的必填动态字段 */
 const LAUNCHER_FIELDS = { locator: 'lower_launch_point' };
 
+/**
+ * 模块化发射器装在默认子零件，头部的碰撞箱（另一个子零件）跨子零件关联它。
+ * @param {string} moduleName - 头部碰撞箱的 module 取值
+ */
+function crossSubPartHitBoxConfig(moduleName) {
+    const cfg = helpers.createConfig();
+    const variant = cfg.parts.hull.variants.default;
+    const main = variant.sub_parts['sub_part.machine_max.main'];
+    main.subsystems['subsystem.machine_max.lower'] = Object.assign({
+        type: 'machine_max:launcher',
+        definition: 'machine_max:basic_launcher',
+        control_inputs: {},
+    }, LAUNCHER_FIELDS);
+    const head = helpers.createSubPart({
+        start_bone: 'hatch',
+        interact_boxes: {},
+        connectors: {},
+        subsystems: {},
+    });
+    head.hit_boxes = {
+        '22222222-2222-2222-2222-222222222222': {
+            id: 'head',
+            type: 'box',
+            material: 'machine_max:default',
+            thickness: 1,
+            condition: 'true',
+            lockable: false,
+            subsystem: 'subsystem.machine_max.lower',
+            module: moduleName,
+            overwrite: null,
+        },
+    };
+    variant.sub_parts['sub_part.machine_max.head'] = head;
+    return cfg;
+}
+
 /** 取某条 code 的问题列表 */
 function issuesOfCode(cfg, code) {
     return collectIssues(cfg).filter((x) => x.code === code);
@@ -72,6 +108,27 @@ describe('碰撞箱 module 校验', () => {
         const cfg = configWithHitBox('machine_max:launcher', 'breech', LAUNCHER_FIELDS);
         expect(issuesOfCode(cfg, 'hit_box_module_unknown')).toEqual([]);
         expect(issuesOfCode(cfg, 'hit_box_module_without_subsystem')).toEqual([]);
+    });
+
+    test('碰撞箱在兄弟子零件上：按整件安装表找到模块化子系统，合法模块不报问题', () => {
+        const cfg = crossSubPartHitBoxConfig('breech');
+        expect(issuesOfCode(cfg, 'hit_box_module_unknown')).toEqual([]);
+        expect(issuesOfCode(cfg, 'hit_box_module_without_subsystem')).toEqual([]);
+        // 跨子零件关联是合法引用，不能再被当成断裂
+        expect(issuesOfCode(cfg, 'dangling_signal_target')).toEqual([]);
+    });
+
+    test('碰撞箱在兄弟子零件上：关联子系统的模块清单仍用于校验与提示', () => {
+        const cfg = crossSubPartHitBoxConfig('radiator');
+        const issues = issuesOfCode(cfg, 'hit_box_module_unknown');
+        expect(issues).toHaveLength(1);
+        expect(issues[0].severity).toBe('warning');
+        expect(issues[0].message).toContain('发射器');
+        expect(issues[0].message).toContain('barrel / breech / capacitor');
+        expect(issues[0].path.scope).toBe('hit_box');
+        expect(issues[0].path.subPartKey).toBe('sub_part.machine_max.head');
+        expect(issues[0].path.field).toBe('module');
+        expect(issuesOfCode(cfg, 'dangling_signal_target')).toEqual([]);
     });
 
     test('模块名不在该类型的清单里：warning 并列出可用模块', () => {

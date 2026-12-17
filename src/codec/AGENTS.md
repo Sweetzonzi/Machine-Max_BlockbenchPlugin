@@ -77,6 +77,7 @@ src/codec/
 - **为什么要有加载链路**：上游会退役类型（`machine_max:regen_loader` 在 0.6.0 拆成弹药架与自动装弹机），工程文件里留着的旧条目若在 decode 抛错，`loadConfig()` 会让整个工程打不开、`零件定义` 模式也进不去。保留条目后由 `services/validate.js` 报 `subsystem_type_unknown`（已退役类型附替代类型），导出闸门照样拦。
 - **新增子系统类型**只改 `SUBSYSTEM_CODECS` 一张表，两个实例自动同步；`codec_contract.test.js` 有「加载实例对已登记类型与严格实例等价」的用例守着。
 - **退役类型要登记**：从 `core/subsystem_types.js` 的 `SUBSYSTEM_TYPES` 删除后，把 id、旧名、说明与替代类型加进同文件的 `RETIRED_TYPES`，否则面板与校验只能把它当「未知类型」提示。
+- **无损改名的解码别名**：字段不变的旧类型 ID 进 `core/subsystem_aliases.js`，通过 `Codec.dispatch(..., { aliases })` 在 decode 归一为规范类型、encode 统一写规范 ID；`codecs` 元数据仍只列规范登记（当前 `machine_max:track_drive` → `machine_max:track_driver`）。`TrackDriverCodec` 另把旧内置定义 ID `machine_max:track_drive_heavy` 归一为 `track_driver_heavy`，自定义定义 ID 不动。别名不是退役类型，不进 `RETIRED_TYPES`。
 
 ## 约定
 

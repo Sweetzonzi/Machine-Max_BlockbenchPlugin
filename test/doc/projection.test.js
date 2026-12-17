@@ -291,6 +291,113 @@ describe('doc/projection.in', () => {
         expect(withSiblings.ok).toBe(true);
     });
 
+    test('碰撞箱子系统关联跨子零件命中：整件投影按整个变体解析', () => {
+        const definition = helpers.createConfig().parts.hull;
+        const variant = definition.variants.default;
+        variant.sub_parts['sub_part.machine_max.gun'] = helpers.createSubPart({
+            start_bone: 'hatch',
+            hit_boxes: {},
+            interact_boxes: {},
+            connectors: {},
+            subsystems: {
+                'subsystem.machine_max.aux_engine': {
+                    type: 'machine_max:engine',
+                    definition: 'machine_max:engine',
+                    power_output: '',
+                    speed_outputs: {},
+                },
+            },
+        });
+        const sp = variant.sub_parts['sub_part.machine_max.main'];
+        sp.hit_boxes['11111111-1111-1111-1111-111111111111'].subsystem
+            = 'subsystem.machine_max.aux_engine';
+        const result = projection.projectIn(definition, {
+            kind: 'part',
+            namespace: 'machine_max',
+            partId: 'hull',
+            mode: 'create',
+            parentPath: ['parts', 'hull'],
+        });
+        expect(result.errors).toEqual([]);
+        expect(result.ok).toBe(true);
+    });
+
+    test('碰撞箱子系统仍拒绝其它变体的同名子系统', () => {
+        const definition = helpers.createConfig().parts.hull;
+        const variant = definition.variants.default;
+        variant.sub_parts['sub_part.machine_max.gun'] = helpers.createSubPart({
+            start_bone: 'hatch',
+            hit_boxes: {},
+            interact_boxes: {},
+            connectors: {},
+            subsystems: {
+                'subsystem.machine_max.aux_engine': {
+                    type: 'machine_max:engine',
+                    definition: 'machine_max:engine',
+                    power_output: '',
+                    speed_outputs: {},
+                },
+            },
+        });
+        variant.sub_parts['sub_part.machine_max.main'].hit_boxes['11111111-1111-1111-1111-111111111111'].subsystem
+            = 'subsystem.machine_max.aux_engine';
+        const alt = helpers.deepClone(variant);
+        // 从 default 移除安装并只保留 alt：default 的碰撞箱不能借用 alt 的同名实例
+        delete variant.sub_parts['sub_part.machine_max.gun'].subsystems['subsystem.machine_max.aux_engine'];
+        definition.variants.alt = alt;
+        const result = projection.projectIn(definition, {
+            kind: 'part',
+            namespace: 'machine_max',
+            partId: 'hull',
+            mode: 'create',
+            parentPath: ['parts', 'hull'],
+        });
+        expect(result.ok).toBe(false);
+        expect(result.errors.some((e) => e.code === 'unresolved_config_ref'
+            && e.got === 'subsystem.machine_max.aux_engine'
+            && e.path[3] === 'default')).toBe(true);
+    });
+
+    test('单子零件投影：siblingSubParts 提供兄弟子零件时跨子零件碰撞箱关联命中', () => {
+        const variant = helpers.createVariant();
+        const gun = helpers.createSubPart({
+            start_bone: 'hatch',
+            hit_boxes: {},
+            interact_boxes: {},
+            connectors: {},
+            subsystems: {
+                'subsystem.machine_max.aux_engine': {
+                    type: 'machine_max:engine',
+                    definition: 'machine_max:engine',
+                    power_output: '',
+                    speed_outputs: {},
+                },
+            },
+        });
+        const definition = variant.sub_parts['sub_part.machine_max.main'];
+        definition.hit_boxes['11111111-1111-1111-1111-111111111111'].subsystem
+            = 'subsystem.machine_max.aux_engine';
+        const ctx = {
+            kind: 'sub_part',
+            namespace: 'machine_max',
+            partId: 'hull',
+            variantName: 'default',
+            subPartKey: 'sub_part.machine_max.main',
+            mode: 'create',
+            parentPath: ['parts', 'hull', 'variants', 'default',
+                'sub_parts', 'sub_part.machine_max.main'],
+        };
+        const alone = projection.projectIn(definition, Object.assign({}, ctx));
+        expect(alone.ok).toBe(false);
+        expect(alone.errors.some((e) => e.code === 'unresolved_config_ref')).toBe(true);
+
+        const withSiblings = projection.projectIn(definition, Object.assign({}, ctx, {
+            siblingSubParts: { 'sub_part.machine_max.gun': gun },
+        }));
+        expect(withSiblings.errors).toEqual([]);
+        expect(withSiblings.ok).toBe(true);
+    });
+
     test('reset_fields 只算顶层，不递归', () => {
         const existing = helpers.createPart();
         const definition = helpers.createPart();

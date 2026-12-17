@@ -11,6 +11,8 @@
  *     `subParts`，跨子零件的子系统 / 连接点因此可达。
  *   - 功率目标（`power_output` / `power_outputs` 的 key）→ **同子零件**：上游用
  *     `findOwnSubsystem` 按 `(子零件, 名字)` 定位。
+ *   - 碰撞箱的关联子系统（`hit_boxes[*].subsystem`）→ **整个 Part**：命中箱几何属于自身
+ *     子零件，关联的子系统可以安装在同变体任一子零件上，候选只收子系统。
  *
  * 交互区不进任何候选：它只发不收（`InteractBox implements ISignalSender`），
  * 写成信号目标上游会记 ERROR 并丢弃这一跳。
@@ -90,9 +92,46 @@ function buildPowerTargetOptions(subParts, namespace, currentSubPartKey) {
     return result;
 }
 
+/**
+ * 碰撞箱子系统候选：整个 Part（同变体全部子零件）的子系统实例，无固定哨兵。
+ *
+ * @param {Object|null} subParts - { spKey: 子零件对象 }
+ * @param {string} namespace - 命名空间（默认 machine_max）
+ * @param {string} [currentSubPartKey] - 碰撞箱几何所属子零件（跨子零件候选追加短名）
+ * @returns {Array<{value: string, label: string, type: string, subPartKey: string}>}
+ */
+function buildHitBoxSubsystemOptions(subParts, namespace, currentSubPartKey) {
+    var ns = namespace || 'machine_max';
+    var result = [];
+    var seen = Object.create(null);
+    if (!subParts || typeof subParts !== 'object') return result;
+    Object.keys(subParts).forEach(function (spKey) {
+        var sp = subParts[spKey];
+        var subsystems = sp && typeof sp === 'object' ? sp.subsystems : null;
+        if (!subsystems || typeof subsystems !== 'object') return;
+        Object.keys(subsystems).forEach(function (key) {
+            if (seen[key]) return;
+            seen[key] = true;
+            var cfg = subsystems[key];
+            var label = nameUtils.displayLabel(key, 'zh', ns);
+            if (currentSubPartKey && spKey !== currentSubPartKey) {
+                label += ' · ' + nameUtils.extractShortName(spKey);
+            }
+            result.push({
+                value: key,
+                label: label,
+                type: cfg && typeof cfg === 'object' && typeof cfg.type === 'string' ? cfg.type : '',
+                subPartKey: spKey,
+            });
+        });
+    });
+    return result;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         buildSignalTargetOptions,
         buildPowerTargetOptions,
+        buildHitBoxSubsystemOptions,
     };
 }

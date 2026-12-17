@@ -316,7 +316,7 @@ describe('doc/refs 信号目标作用域 = 整个 Part', () => {
         expect(result.invalid[0].reason).toBe('interact_box_only_sends');
     });
 
-    test('功率 / 碰撞箱 / 子系统连接点引用仍只在同子零件内解析', () => {
+    test('功率引用仍只在同子零件内解析，碰撞箱子系统可跨子零件', () => {
         const config = helpers.createConfig();
         withGunSubPart(config);
         const sp = spOf(config);
@@ -332,8 +332,95 @@ describe('doc/refs 信号目标作用域 = 整个 Part', () => {
         });
         expect(result.ok).toBe(false);
         expect(result.dangling.map((r) => r.kind).sort()).toEqual([
-            'hit_box_subsystem', 'power_output', 'power_target',
+            'power_output', 'power_target',
         ]);
+        expect(result.resolved.some((r) => r.kind === 'hit_box_subsystem'
+            && r.target === 'subsystem.machine_max.aux_engine')).toBe(true);
+    });
+
+    test('碰撞箱子系统只接受子系统：跨子零件的连接点仍不算命中', () => {
+        const config = helpers.createConfig();
+        withGunSubPart(config);
+        const sp = spOf(config);
+        const hbKey = Object.keys(sp.hit_boxes)[0];
+        sp.hit_boxes[hbKey].subsystem = 'connector.machine_max.ring';
+        const result = refs.resolveConfigRefs(config, {
+            partId: 'hull', variantName: 'default', subPartKey: 'sub_part.machine_max.main',
+        });
+        expect(result.ok).toBe(false);
+        expect(result.dangling.map((r) => r.kind)).toEqual(['hit_box_subsystem']);
+    });
+
+    test('碰撞箱子系统不跨变体、不跨零件：只查同一变体的全部子零件', () => {
+        const config = helpers.createConfig();
+        withGunSubPart(config);
+        const variant = config.parts.hull.variants.default;
+        const otherVariant = helpers.deepClone(variant);
+        config.parts.hull.variants.alt = otherVariant;
+        const sp = spOf(config);
+        const hbKey = Object.keys(sp.hit_boxes)[0];
+        // aux_engine 只安装在 default 的 gun，alt 没有该安装；即使同零件有定义也不能命中
+        sp.hit_boxes[hbKey].subsystem = 'subsystem.machine_max.aux_engine';
+        const altSp = otherVariant.sub_parts['sub_part.machine_max.main'];
+        altSp.subsystems['subsystem.machine_max.aux_engine'] = {
+            type: 'machine_max:engine', definition: 'machine_max:engine',
+            power_output: '', speed_outputs: {},
+        };
+        altSp.hit_boxes[hbKey].subsystem = 'subsystem.machine_max.aux_engine';
+        // alt 自己声明了同名实例后，为 default 构造的视图仍不能借用它
+        const altOnly = refs.resolveConfigRefs(config, {
+            partId: 'hull', variantName: 'alt', subPartKey: 'sub_part.machine_max.main',
+        });
+        expect(altOnly.ok).toBe(true);
+        expect(altOnly.resolved.some((r) => r.kind === 'hit_box_subsystem')).toBe(true);
+        // 另一个零件即使声明同名子系统，也不进入 hull/default 的解析域
+        const otherPart = helpers.deepClone(config.parts.hull);
+        config.parts.other = otherPart;
+        config.parts.hull.variants.default.sub_parts[GUN].subsystems = {};
+        const missing = refs.resolveConfigRefs(config, {
+            partId: 'hull', variantName: 'default', subPartKey: 'sub_part.machine_max.main',
+        });
+        expect(missing.ok).toBe(false);
+        expect(missing.dangling.some((r) => r.kind === 'hit_box_subsystem')).toBe(true);
+    });
+
+    test('跨子零件碰撞箱引用随子系统重命名 / 删除更新，且不改其它变体与零件', () => {
+        const config = helpers.createConfig();
+        withGunSubPart(config);
+        const variant = config.parts.hull.variants.default;
+        const main = spOf(config);
+        const gun = variant.sub_parts[GUN];
+        const HB = '11111111-1111-1111-1111-111111111111';
+        gun.hit_boxes[HB] = helpers.deepClone(main.hit_boxes[HB]);
+        main.hit_boxes[HB].subsystem = 'subsystem.machine_max.engine';
+        gun.hit_boxes[HB].subsystem = 'subsystem.machine_max.engine';
+        const alt = helpers.deepClone(variant);
+        config.parts.hull.variants.alt = alt;
+        config.parts.other = helpers.deepClone(config.parts.hull);
+        const oldKey = 'subsystem.machine_max.engine';
+        const newKey = 'subsystem.machine_max.engine_2';
+        const renamed = refs.renameRefs(config, {
+            kind: 'subsystem', oldKey: oldKey, newKey: newKey,
+            partId: 'hull', variantName: 'default', subPartKey: 'sub_part.machine_max.main',
+        });
+        expect(renamed.renamed.some((r) => r.kind === 'hit_box_subsystem'
+            && r.path[5] === GUN)).toBe(true);
+        expect(main.hit_boxes[HB].subsystem).toBe(newKey);
+        expect(gun.hit_boxes[HB].subsystem).toBe(newKey);
+        expect(alt.sub_parts['sub_part.machine_max.main'].hit_boxes[HB].subsystem).toBe(oldKey);
+        expect(alt.sub_parts[GUN].hit_boxes[HB].subsystem).toBe(oldKey);
+        expect(config.parts.other.variants.default.sub_parts[GUN].hit_boxes[HB].subsystem).toBe(oldKey);
+
+        const cleaned = refs.cleanDangling(config, {
+            kind: 'subsystem', key: newKey, target: newKey,
+            partId: 'hull', variantName: 'default', subPartKey: 'sub_part.machine_max.main',
+        });
+        expect(cleaned.cleaned_references.some((r) => r.kind === 'hit_box_subsystem'
+            && r.path[5] === GUN)).toBe(true);
+        expect(main.hit_boxes[HB].subsystem).toBe('');
+        expect(gun.hit_boxes[HB].subsystem).toBe('');
+        expect(alt.sub_parts[GUN].hit_boxes[HB].subsystem).toBe(oldKey);
+        expect(config.parts.other.variants.default.sub_parts[GUN].hit_boxes[HB].subsystem).toBe(oldKey);
     });
 
     test('非信号引用按类别限定目标种类：交互区与错类都不算命中', () => {

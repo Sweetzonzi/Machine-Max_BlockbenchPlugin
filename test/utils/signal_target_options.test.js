@@ -1,7 +1,7 @@
 'use strict';
 
 const { describe, test, expect } = require('bun:test');
-const { buildSignalTargetOptions, buildPowerTargetOptions } = require('../../src/utils/signal_target_options.js');
+const { buildSignalTargetOptions, buildPowerTargetOptions, buildHitBoxSubsystemOptions } = require('../../src/utils/signal_target_options.js');
 
 describe('utils/signal_target_options', () => {
     test('固定输出 local / global，并追加整个变体的连接点与子系统', () => {
@@ -70,6 +70,59 @@ describe('utils/signal_target_options', () => {
             'sub_part.machine_max.gun': { subsystems: { shared: {} } },
         }, 'machine_max');
         expect(options.filter((o) => o.value === 'shared')).toHaveLength(1);
+    });
+});
+
+describe('utils/signal_target_options：碰撞箱子系统候选 = 整个变体的子系统', () => {
+    const subParts = {
+        'sub_part.machine_max.main': {
+            connectors: { 'connector.machine_max.hatch': {} },
+            subsystems: {
+                'subsystem.machine_max.engine': { type: 'machine_max:engine' },
+            },
+        },
+        'sub_part.machine_max.gun': {
+            connectors: { 'connector.machine_max.ring': {} },
+            subsystems: {
+                'subsystem.machine_max.auto_loader': { type: 'machine_max:ammo_loader' },
+            },
+        },
+    };
+
+    test('包含兄弟子零件的子系统，排除连接点且无 local/global 哨兵', () => {
+        const options = buildHitBoxSubsystemOptions(subParts, 'machine_max', 'sub_part.machine_max.main');
+        expect(options.map((o) => o.value)).toEqual([
+            'subsystem.machine_max.engine', 'subsystem.machine_max.auto_loader',
+        ]);
+        expect(options[0]).toEqual({
+            value: 'subsystem.machine_max.engine',
+            label: '[子系统]engine',
+            type: 'machine_max:engine',
+            subPartKey: 'sub_part.machine_max.main',
+        });
+        expect(options.some((o) => o.value.startsWith('connector.'))).toBe(false);
+    });
+
+    test('跨子零件候选 label 追加子零件短名，type / subPartKey 供模块提示解析', () => {
+        const options = buildHitBoxSubsystemOptions(subParts, 'machine_max', 'sub_part.machine_max.main');
+        expect(options[1]).toEqual({
+            value: 'subsystem.machine_max.auto_loader',
+            label: '[子系统]auto_loader · gun',
+            type: 'machine_max:ammo_loader',
+            subPartKey: 'sub_part.machine_max.gun',
+        });
+    });
+
+    test('空变体返回空表；重复名字只保留第一条', () => {
+        expect(buildHitBoxSubsystemOptions(null, 'machine_max')).toEqual([]);
+        expect(buildHitBoxSubsystemOptions({}, 'machine_max')).toEqual([]);
+        const duplicate = {
+            a: { subsystems: { 'subsystem.machine_max.shared': { type: 'machine_max:engine' } } },
+            b: { subsystems: { 'subsystem.machine_max.shared': { type: 'machine_max:launcher' } } },
+        };
+        const options = buildHitBoxSubsystemOptions(duplicate, 'machine_max', 'a');
+        expect(options).toHaveLength(1);
+        expect(options[0].type).toBe('machine_max:engine');
     });
 });
 

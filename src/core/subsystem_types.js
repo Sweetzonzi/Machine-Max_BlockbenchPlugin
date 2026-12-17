@@ -75,7 +75,7 @@ var SUBSYSTEM_TYPES = [
         ],
     },
     {
-        id: 'machine_max:track_drive',
+        id: 'machine_max:track_driver',
         displayName: '履带驱动',
         category: 'power',
         dynamicFields: [

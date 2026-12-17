@@ -245,6 +245,69 @@ describe('core/config 已退役 / 未知的子系统类型', () => {
     });
 });
 
+describe('core/config 履带驱动 track_drive → track_driver 兼容迁移', () => {
+    function configWithLegacyTrackDrive(definition) {
+        const raw = legacyConfig();
+        const sp = raw.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
+        sp.subsystems['subsystem.machine_max.left_track_drive'] = {
+            type: 'machine_max:track_drive',
+            definition: definition || 'machine_max:track_drive_heavy',
+            connector: 'connector.machine_max.hatch',
+            speed_outputs: { track_speed: ['local'] },
+        };
+        return raw;
+    }
+
+    test('加载时类型与内置旧型号 ID 归一为规范值，字段与信号接线保留', () => {
+        const raw = configWithLegacyTrackDrive();
+        const migrated = migrateIfNeeded(raw);
+        const ss = migrated.parts.hull.variants.default.sub_parts['sub_part.machine_max.main']
+            .subsystems['subsystem.machine_max.left_track_drive'];
+        expect(ss.type).toBe('machine_max:track_driver');
+        expect(ss.definition).toBe('machine_max:track_driver_heavy');
+        expect(ss.connector).toBe('connector.machine_max.hatch');
+        expect(ss.speed_outputs).toEqual({ track_speed: ['local'] });
+        expect(ss.force_outputs).toEqual({});
+        expect(ss.speed_outputs).not.toBe(raw.parts.hull.variants.default
+            .sub_parts['sub_part.machine_max.main'].subsystems['subsystem.machine_max.left_track_drive'].speed_outputs);
+        // 原始入参不被改写；写回 / 编码只产出规范 ID
+        expect(raw.parts.hull.variants.default.sub_parts['sub_part.machine_max.main']
+            .subsystems['subsystem.machine_max.left_track_drive'].type).toBe('machine_max:track_drive');
+        const decoded = PartCodec.decode(migrated.parts.hull);
+        expect(decoded.variants.default.sub_parts['sub_part.machine_max.main']
+            .subsystems['subsystem.machine_max.left_track_drive'].type).toBe('machine_max:track_driver');
+    });
+
+    test('自定义定义 ID 不随类型别名改写', () => {
+        const raw = configWithLegacyTrackDrive('mypack:track_drive_motor');
+        const migrated = migrateIfNeeded(raw);
+        const ss = migrated.parts.hull.variants.default.sub_parts['sub_part.machine_max.main']
+            .subsystems['subsystem.machine_max.left_track_drive'];
+        expect(ss.type).toBe('machine_max:track_driver');
+        expect(ss.definition).toBe('mypack:track_drive_motor');
+    });
+
+    test('严格写入链路也接受旧类型别名，但解码结果已是规范类型', () => {
+        const config = createConfig();
+        const sp = config.parts.hull.variants.default.sub_parts['sub_part.machine_max.main'];
+        sp.subsystems['subsystem.machine_max.left_track_drive'] = {
+            type: 'machine_max:track_drive',
+            definition: 'machine_max:track_driver_heavy',
+            connector: 'connector.machine_max.hatch',
+        };
+        const decoded = PartCodec.decode(config.parts.hull);
+        const ss = decoded.variants.default.sub_parts['sub_part.machine_max.main']
+            .subsystems['subsystem.machine_max.left_track_drive'];
+        expect(ss.type).toBe('machine_max:track_driver');
+        expect(ss.speed_outputs).toEqual({});
+        expect(ss.force_outputs).toEqual({});
+        // 单 default 变体编码时折叠成简写形状
+        const encoded = PartCodec.encode(decoded);
+        expect(encoded.variants.sub_parts['sub_part.machine_max.main']
+            .subsystems['subsystem.machine_max.left_track_drive'].type).toBe('machine_max:track_driver');
+    });
+});
+
 describe('core/config 结构非法也不挡加载', () => {
     function brokenConfig() {
         const config = createConfig();

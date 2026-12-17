@@ -445,16 +445,16 @@ function record(schema) {
  * 按指定的 discriminator key（如 'type'）路由到不同的子 codec。
  *
  * encode 行为:
- *   1. 读取 discriminator key 值
+ *   1. 读取 discriminator key 值；命中 opts.aliases 时换成规范值
  *   2. 路由到对应子 codec
  *   3. 从数据中移除 discriminator key 后再委托子 codec encode
- *   4. 输出: { [key]: type, ...子 codec 输出 }
+ *   4. 输出: { [key]: 规范 type, ...子 codec 输出 }（遗留别名不会写回）
  *
  * decode 行为:
- *   1. 读取 discriminator key 值
- *   2. 路由到对应子 codec
+ *   1. 读取 discriminator key 值；命中 opts.aliases 时换成规范值
+ *   2. 按规范值路由到对应子 codec
  *   3. 子 codec decode 时 discriminator key 仍在数据中（宽松模式保留）
- *   4. discriminator key 保留在输出对象中
+ *   4. discriminator key 以规范值保留在输出对象中
  *   5. 缺失 key → 报错
  *   6. 未知 type 值 → 报错，onUnknown:'keep' 时原样保留
  *
@@ -465,11 +465,17 @@ function record(schema) {
  *
  * @param {string} key - 判别器字段名（如 'type'）
  * @param {object} codecMap - 类型到子 codec 的映射 { typeValue: codec }
- * @param {object} [opts] - { onUnknown: 'throw' | 'keep' }
+ * @param {object} [opts] - { onUnknown: 'throw' | 'keep', aliases?: { [legacy]: canonical } }
+ *    aliases 只改变判别值的解析：decode 与 encode 都换成规范值，codecs 元数据仍只含规范键。
  * @returns {object} dispatch codec 对象
  */
 function dispatch(key, codecMap, opts) {
     var keepUnknown = !!(opts && opts.onUnknown === 'keep');
+    var aliases = (opts && opts.aliases) || {};
+    function canonicalType(value) {
+        return typeof value === 'string' && Object.prototype.hasOwnProperty.call(aliases, value)
+            ? aliases[value] : value;
+    }
     var codec = {
         type: 'dispatch',
         encode: function (obj, path) {
@@ -478,10 +484,12 @@ function dispatch(key, codecMap, opts) {
             if (type === undefined) {
                 throw new Error((path ? path + ': ' : '') + 'Missing dispatch key: ' + key);
             }
+            var rawType = type;
+            type = canonicalType(rawType);
             subCodec = codecMap[type];
             // encode 不受 onUnknown 影响：写出未知类型永远算 bug，宁可抛错
             if (!subCodec) {
-                throw new Error((path ? path + ': ' : '') + 'Unknown dispatch type: ' + type);
+                throw new Error((path ? path + ': ' : '') + 'Unknown dispatch type: ' + rawType);
             }
             // 剥除 discriminator key 后委托子 codec encode
             rest = {};
@@ -508,21 +516,24 @@ function dispatch(key, codecMap, opts) {
             if (raw === null || raw === undefined || typeof raw !== 'object') {
                 throw new Error('Expected object for dispatch, got ' + typeof raw);
             }
-            var type = raw[key];
-            if (type === undefined) {
+            var rawType = raw[key];
+            if (rawType === undefined) {
                 throw new Error('Missing dispatch key: ' + key);
             }
+            var type = canonicalType(rawType);
             var subCodec = codecMap[type];
             if (!subCodec) {
                 if (keepUnknown) return JSON.parse(JSON.stringify(raw));
-                throw new Error('Unknown dispatch type: ' + type);
+                throw new Error('Unknown dispatch type: ' + rawType);
             }
             // 子 codec decode 时 discriminator key 仍在数据中（宽松模式保留）
             var decoded = subCodec.decode(raw);
+            // 遗留别名只在输入侧有效，解码结果的判别字段统一为规范值
+            if (type !== rawType && decoded && typeof decoded === 'object') decoded[key] = type;
             return decoded;
         },
     };
-    return Object.assign(withFieldMethods(codec), { codecs: codecMap }); // 只读元数据，供 doc 层测试
+    return Object.assign(withFieldMethods(codec), { codecs: codecMap, aliases: aliases }); // 只读元数据，供 doc 层测试
 }
 
 /**

@@ -13,9 +13,11 @@
 //
 // `signal_translations` 是频道名 → 频道名，不计入配置引用。
 //
-// 解析作用域分两档（docs/13 §5.4）：第 5-7 行的信号目标是**整个 Part**（同变体全部子零件），
-// 其余引用只在所属子零件内解析 —— 与上游 `ISignalSender#setTargetFromNames`（Part 域）
-// 和 `findOwnSubsystem`（子零件域）的分工一致。
+// 解析作用域分三档（docs/13 §5.4）：
+//   - 第 5-7 行的信号目标在整个 Part（同变体全部子零件）内解析；
+//   - 第 10 行的 hit_boxes[*].subsystem 也在整个 Part 内解析，命中箱几何仍留在自身子零件；
+//   - 其余引用（power_output / power_outputs 的 key / power_target / subsystems[*].connector）
+//     只在所属子零件内解析，对应上游 findOwnSubsystem 的局部域。
 // 纯函数层，不 require Blockbench / Vue；骨骼查询走 ports。
 
 'use strict';
@@ -105,14 +107,15 @@ function targetsOf(subPart) {
 /**
  * 把同一变体的全部子零件摊平成一张名字表。
  *
- * 信号目标（`signal_targets` 系列）的作用域是整个 Part —— 上游
- * `ISignalSender#setTargetFromNames` 建首跳表时一趟遍历 `subParts`，把子系统与连接点
- * 聚合成 Part 级名字表，所以跨子零件的具名目标可达；名字在 Part 内唯一
- * （`VariantAttr#validateUniqueNames` 与插件 `_collectNameConflicts` 都按变体判重）。
+ * 信号目标（`signal_targets` 系列）与碰撞箱子系统关联（`hit_boxes[*].subsystem`）
+ * 的作用域是整个 Part：上游 `ISignalSender#setTargetFromNames` 建首跳表时一趟遍历
+ * `subParts`，命中箱也按变体全部子零件的安装表解析被引用的子系统（几何仍属于命中箱
+ * 自己的子零件）；名字在 Part 内唯一（`VariantAttr#validateUniqueNames` 与插件
+ * `_collectNameConflicts` 都按变体判重）。
  *
  * 其它配置引用（`power_output` / `power_outputs` 的 key / `power_target` /
- * `hit_boxes[*].subsystem`）不在这一域内：模组侧用 `findOwnSubsystem`
- * （`MechPowerPort`、`HitBox`、`TransmissionSubsystem` 等）只在所属子零件里查。
+ * `subsystems[*].connector`）不在这一域内：模组侧用 `findOwnSubsystem` /
+ * `connectors.get`（`MechPowerPort`、`TransmissionSubsystem` 等）只在所属子零件里查。
  *
  * `owner` 记录每个名字的声明子零件（先声明者胜），供 UI 标注跨子零件候选。
  *
@@ -144,22 +147,28 @@ function partTargetsOf(subParts) {
 }
 
 /**
- * 非信号引用的判定：只看同一子零件的条目表，按引用类别限定目标种类。
+ * 非信号引用的判定：按引用类别限定目标种类，再按各自作用域查表。
  *
  * 上游各条解析路径能认的只有：
  * - `power_target` / `power_output` / `power_outputs` 的 key → `MechPowerPort` 的
- *   `findOwnSubsystem` 或 `connectors.get`（子系统或连接点）
- * - `hit_boxes[*].subsystem` → `HitBox` 只接子系统
- * - `subsystems[*].connector` → 只接连接点
+ *   `findOwnSubsystem` 或 `connectors.get`（子系统或连接点，同子零件）
+ * - `hit_boxes[*].subsystem` → 只接子系统，范围是整个 Part（同变体全部子零件）
+ * - `subsystems[*].connector` → 只接连接点，同子零件
  *
  * 交互区哪一条都不认（它只发不收），所以这里不再把它算作命中；`local`/`global`
  * 仍放行（存量容忍，新内容不该用）。
+ *
+ * @param {object} ownTargets - 引用所属子零件的名字表
+ * @param {object|null} partTargets - 同一变体全部子零件的名字表
  */
-function nonSignalTargetExists(targets, kind, target) {
+function nonSignalTargetExists(ownTargets, partTargets, kind, target) {
     if (SENTINELS.indexOf(target) >= 0) return true;
-    if (kind === 'hit_box_subsystem') return !!targets.subsystem[target];
-    if (kind === 'connector') return !!targets.connector[target];
-    return !!(targets.subsystem[target] || targets.connector[target]);
+    if (kind === 'hit_box_subsystem') {
+        var part = partTargets || ownTargets;
+        return !!part.subsystem[target];
+    }
+    if (kind === 'connector') return !!ownTargets.connector[target];
+    return !!(ownTargets.subsystem[target] || ownTargets.connector[target]);
 }
 
 /**
@@ -334,10 +343,10 @@ function collectRefs(subPart, basePath) {
  * 解析一个子零件的配置引用。
  *
  * 作用域按引用类型分开：
- * - `signal_target`（`signal_targets` / `control_outputs` / `speed_outputs` 等信号表）→ 整个 Part：
- *   同变体任一子零件的子系统或连接点都算命中，`local` / `global` 放行；命中交互区记进
- *   `invalid`（交互区只发不收，上游丢弃这一跳）；
- * - 其它引用（`power_output` / `power_outputs` 的 key / `power_target` / `hit_boxes[*].subsystem` /
+ * - `signal_target`（`signal_targets` / `control_outputs` / `speed_outputs` 等信号表）与
+ *   `hit_box_subsystem` → 整个 Part：同变体任一子零件的对应条目都算命中，
+ *   信号目标另放行 `local` / `global`，命中交互区记进 `invalid`（交互区只发不收）；
+ * - 其它引用（`power_output` / `power_outputs` 的 key / `power_target` /
  *   `subsystems[*].connector`）→ 同子零件。
  *
  * @param {object} config
@@ -395,7 +404,7 @@ function resolveConfigRefs(config, scope) {
             else dangling.push(ref);
             return;
         }
-        if (nonSignalTargetExists(collected.targets, ref.kind, ref.target)) resolved.push(ref);
+        if (nonSignalTargetExists(collected.targets, partTargets, ref.kind, ref.target)) resolved.push(ref);
         else dangling.push(ref);
     });
     return { ok: dangling.length === 0, resolved: resolved, dangling: dangling, invalid: invalid, errors: [] };
@@ -415,6 +424,15 @@ function removeSignalTarget(list, target) {
 }
 
 /**
+ * 限定清理 / 重命名范围：scope 缺省某字段表示该维度不设限。
+ * 信号目标与碰撞箱子系统关联的作用域是同一变体；功率引用 / 子系统连接点 /
+ * markers 只在引用所属的子零件或变体里改写，不能动到同名的其它零件。
+ */
+function inScope(scope, field, value) {
+    return !scope || scope[field] === undefined || scope[field] === value;
+}
+
+/**
  * 删除 / 替换节点后清理指向它的引用。
  *
  * @param {object} config
@@ -428,6 +446,9 @@ function cleanDangling(config, removed) {
     if (!target) return { ok: true, cleaned_references: cleaned };
 
     eachSubPart(config, function (partId, variantName, spKey, sp) {
+        var sameVariant = inScope(removed, 'partId', partId)
+            && inScope(removed, 'variantName', variantName);
+        var sameSubPart = sameVariant && inScope(removed, 'subPartKey', spKey);
         var base = ['parts', partId, 'variants', variantName, 'sub_parts', spKey];
 
         var subsystems = isObject(sp.subsystems) ? sp.subsystems : {};
@@ -435,27 +456,29 @@ function cleanDangling(config, removed) {
             var ss = subsystems[sk];
             if (!isObject(ss)) return;
             var p = base.concat(['subsystems', sk]);
-            if (ss.power_output === target) {
+            if (sameSubPart && ss.power_output === target) {
                 ss.power_output = '';
                 cleaned.push({ path: p.concat(['power_output']), target: target, kind: 'power_output' });
             }
-            if (ss.connector === target) {
+            if (sameSubPart && ss.connector === target) {
                 ss.connector = '';
                 cleaned.push({ path: p.concat(['connector']), target: target, kind: 'connector' });
             }
-            eachSignalMap(ss, function (map, field) {
-                Object.keys(map).forEach(function (ch) {
-                    if (Array.isArray(map[ch])
-                        && removeSignalTarget(map[ch], target) > 0) {
-                        cleaned.push({
-                            path: p.concat([field, ch]),
-                            target: target,
-                            kind: 'signal_target',
-                        });
-                    }
+            if (sameVariant) {
+                eachSignalMap(ss, function (map, field) {
+                    Object.keys(map).forEach(function (ch) {
+                        if (Array.isArray(map[ch])
+                            && removeSignalTarget(map[ch], target) > 0) {
+                            cleaned.push({
+                                path: p.concat([field, ch]),
+                                target: target,
+                                kind: 'signal_target',
+                            });
+                        }
+                    });
                 });
-            });
-            if (isObject(ss.power_outputs) && own(ss.power_outputs, target)) {
+            }
+            if (sameSubPart && isObject(ss.power_outputs) && own(ss.power_outputs, target)) {
                 delete ss.power_outputs[target];
                 cleaned.push({
                     path: p.concat(['power_outputs', target]),
@@ -470,24 +493,27 @@ function cleanDangling(config, removed) {
             var conn = connectors[ck];
             if (!isObject(conn)) return;
             var p = base.concat(['connectors', ck]);
-            if (conn.power_target === target) {
+            if (sameSubPart && conn.power_target === target) {
                 conn.power_target = '';
                 cleaned.push({ path: p.concat(['power_target']), target: target, kind: 'power_target' });
             }
-            eachSignalMap(conn, function (map, field) {
-                Object.keys(map).forEach(function (ch) {
-                    if (Array.isArray(map[ch])
-                        && removeSignalTarget(map[ch], target) > 0) {
-                        cleaned.push({
-                            path: p.concat([field, ch]),
-                            target: target,
-                            kind: 'signal_target',
-                        });
-                    }
+            if (sameVariant) {
+                eachSignalMap(conn, function (map, field) {
+                    Object.keys(map).forEach(function (ch) {
+                        if (Array.isArray(map[ch])
+                            && removeSignalTarget(map[ch], target) > 0) {
+                            cleaned.push({
+                                path: p.concat([field, ch]),
+                                target: target,
+                                kind: 'signal_target',
+                            });
+                        }
+                    });
                 });
-            });
+            }
         });
 
+        if (!sameVariant) return;
         var interactBoxes = isObject(sp.interact_boxes) ? sp.interact_boxes : {};
         Object.keys(interactBoxes).forEach(function (ik) {
             var ib = interactBoxes[ik];
@@ -507,6 +533,7 @@ function cleanDangling(config, removed) {
             });
         });
 
+        // 命中箱的 subsystem 可指向同一变体任一子零件的子系统，几何留在自身子零件。
         var hitBoxes = isObject(sp.hit_boxes) ? sp.hit_boxes : {};
         Object.keys(hitBoxes).forEach(function (hk) {
             var hb = hitBoxes[hk];
@@ -521,9 +548,10 @@ function cleanDangling(config, removed) {
         });
     });
 
-    // marker.config_ref 清理
+    // marker.config_ref 清理：marker 属于具体零件的具体变体
     eachMarker(config, function (partId, variantName, uuid, marker, markers) {
         if (marker.config_ref !== target) return;
+        if (!inScope(removed, 'partId', partId) || !inScope(removed, 'variantName', variantName)) return;
         var typeMatches = !removed.kind
             || marker.type === removed.kind
             || (removed.kind === 'sub_part'
@@ -577,8 +605,12 @@ function renameKey(obj, oldKey, newKey, path, report, kind) {
 /**
  * 重命名配置节点后改写全部引用（含 4 类 marker）。
  *
+ * 改写范围由 opts 的 partId / variantName / subPartKey 限定（缺省某字段表示该维度不设限）：
+ * 信号目标与碰撞箱子系统关联覆盖同一变体的全部子零件，功率引用、子系统连接点只在
+ * 引用所属子零件内改写，markers 只动同一零件的同一变体。
+ *
  * @param {object} config
- * @param {object} opts - { kind, oldKey, newKey }
+ * @param {object} opts - { kind, oldKey, newKey, partId?, variantName?, subPartKey? }
  * @returns {{ok:boolean, changed:number, renamed:Array}}
  */
 function renameRefs(config, opts) {
@@ -592,6 +624,7 @@ function renameRefs(config, opts) {
 
     // 1-4. marker.config_ref
     eachMarker(config, function (partId, variantName, uuid, marker) {
+        if (!inScope(opts, 'partId', partId) || !inScope(opts, 'variantName', variantName)) return;
         var shouldRename = false;
         if (marker.type === 'sub_part' || marker.type === 'hit_box') {
             shouldRename = marker.config_ref === oldKey;
@@ -610,6 +643,9 @@ function renameRefs(config, opts) {
 
     // 5-13. 配置引用
     eachSubPart(config, function (partId, variantName, spKey, sp) {
+        var sameVariant = inScope(opts, 'partId', partId) && inScope(opts, 'variantName', variantName);
+        var sameSubPart = sameVariant && inScope(opts, 'subPartKey', spKey);
+        if (!sameVariant) return;
         var base = ['parts', partId, 'variants', variantName, 'sub_parts', spKey];
 
         var subsystems = isObject(sp.subsystems) ? sp.subsystems : {};
@@ -617,19 +653,21 @@ function renameRefs(config, opts) {
             var ss = subsystems[sk];
             if (!isObject(ss)) return;
             var p = base.concat(['subsystems', sk]);
-            if (ss.power_output === oldKey) {
+            if (sameSubPart && ss.power_output === oldKey) {
                 ss.power_output = newKey;
                 report.push({ path: p.concat(['power_output']), from: oldKey, to: newKey, kind: 'power_output' });
             }
-            if (ss.connector === oldKey) {
+            if (sameSubPart && ss.connector === oldKey) {
                 ss.connector = newKey;
                 report.push({ path: p.concat(['connector']), from: oldKey, to: newKey, kind: 'connector' });
             }
             eachSignalMap(ss, function (map, field) {
                 renameSignalTargets(map, oldKey, newKey, p, report, field);
             });
-            renameKey(ss.power_outputs, oldKey, newKey, p.concat(['power_outputs']), report,
-                'power_output_key');
+            if (sameSubPart) {
+                renameKey(ss.power_outputs, oldKey, newKey, p.concat(['power_outputs']), report,
+                    'power_output_key');
+            }
         });
 
         var connectors = isObject(sp.connectors) ? sp.connectors : {};
@@ -637,7 +675,7 @@ function renameRefs(config, opts) {
             var conn = connectors[ck];
             if (!isObject(conn)) return;
             var p = base.concat(['connectors', ck]);
-            if (conn.power_target === oldKey) {
+            if (sameSubPart && conn.power_target === oldKey) {
                 conn.power_target = newKey;
                 report.push({ path: p.concat(['power_target']), from: oldKey, to: newKey, kind: 'power_target' });
             }
@@ -656,6 +694,7 @@ function renameRefs(config, opts) {
             });
         });
 
+        // 碰撞箱可挂在任一兄弟子零件上并关联到本变体任一子零件的子系统
         var hitBoxes = isObject(sp.hit_boxes) ? sp.hit_boxes : {};
         Object.keys(hitBoxes).forEach(function (hk) {
             var hb = hitBoxes[hk];

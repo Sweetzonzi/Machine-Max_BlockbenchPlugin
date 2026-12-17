@@ -269,6 +269,9 @@ function applyProjection(config, path, definition, ctx, options) {
                         kind: ctx.kind,
                         oldKey: ctx.oldKey,
                         newKey: newKey,
+                        partId: ctx.partId,
+                        variantName: ctx.variantName,
+                        subPartKey: ctx.subPartKey,
                     });
                     renamedRefs = renamed.renamed || [];
                 }

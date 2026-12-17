@@ -3,7 +3,7 @@
 /**
  * 本文件由 scripts/gen-field-specs.js 自动生成，不要手工编辑。
  * 数据源：src/builtin/builtin/machine_max/docs/en_us/schemas
- * 上游快照：Machine-Max@325ea0f11
+ * 上游快照：Machine-Max@35f28e65e
  * 重新生成：node scripts/gen-field-specs.js
  * 漂移检查：node scripts/gen-field-specs.js --check
  */
@@ -12,9 +12,9 @@ const PROVENANCE = {
     "generator_version": 1,
     "source_locale": "en_us",
     "source_root": "src/builtin/builtin/machine_max/docs/en_us/schemas",
-    "source_revision": "325ea0f11",
+    "source_revision": "35f28e65e",
     "source_files": 90,
-    "source_sha256": "4ec3d39a23b29060cf27119806a1ebf4f3137c1dad763a18f330283a5a2b4830",
+    "source_sha256": "420e12123f1ea06e0e2025e16565a274a88fbe7ef252c3d83d8162cfb5188384",
     "generated_from": "machine_max builtin JSON Schema"
 };
 
@@ -1321,12 +1321,12 @@ const SPECS = {
             ],
             "schema": "subsystem/dynamic/track_controller_dynamic_attr.schema.json"
         },
-        "machine_max:track_drive": {
+        "machine_max:track_driver": {
             "fields": {
                 "type": {
                     "type": "string",
                     "enum": [
-                        "machine_max:track_drive"
+                        "machine_max:track_driver"
                     ],
                     "required": true,
                     "sideEffect": "rebuild_type_fields"
@@ -1365,7 +1365,7 @@ const SPECS = {
                 "definition",
                 "connector"
             ],
-            "schema": "subsystem/dynamic/track_drive_dynamic_attr.schema.json"
+            "schema": "subsystem/dynamic/track_driver_dynamic_attr.schema.json"
         },
         "machine_max:gearbox": {
             "fields": {
