@@ -1,6 +1,6 @@
 'use strict';
 
-// 内置内容包同步回归：上游的 71 个子系统定义 / 29 个连接点 / 投射物顶层 schema 与产片 projectile 定义。
+// 内置内容包同步回归：上游的 77 个子系统定义 / 29 个连接点 / 投射物顶层 schema 与产片 projectile 定义。
 // 只检查 vendored 快照，不依赖构建注入的 __BUILTIN_*__ 常量。
 
 const { describe, test, expect } = require('bun:test');
@@ -27,9 +27,9 @@ function walk(dir) {
 }
 
 describe('builtin 内容包同步', () => {
-    test('71 个子系统定义，含 warhead / basic_ai / coupler / joint_driver 与履带类型', () => {
+    test('77 个子系统定义，含 warhead / basic_ai / coupler / joint_driver、履带类型与六份灯光型号', () => {
         const files = walk(SUB);
-        expect(files).toHaveLength(71);
+        expect(files).toHaveLength(77);
         expect(fs.existsSync(path.join(SUB, 'track_controller', 'track_controller_standard.json')))
             .toBe(true);
         expect(fs.existsSync(path.join(SUB, 'track_driver', 'track_driver_heavy.json')))
@@ -423,5 +423,39 @@ describe('builtin 内容包同步', () => {
         expect(fs.existsSync(path.join(ROOT, 'parts', 'prop', 'target_plate.json'))).toBe(true);
         expect(fs.existsSync(path.join(ROOT, 'parts', 'prop', 'target_rack.json'))).toBe(true);
         expect(fs.existsSync(path.join(ROOT, 'models', 'part', 'target.geo.json'))).toBe(true);
+    });
+
+    test('上游 b3c3b99be：灯光动画 schema 与六份灯光定义已同步', () => {
+        for (const locale of ['en_us', 'zh_cn']) {
+            const staticLight = readJsonc(path.join(ROOT, 'docs', locale, 'schemas', 'subsystem',
+                'static', 'light_static_attr.schema.json'));
+            const animation = staticLight.properties.light_animation;
+            expect(Object.keys(animation.properties)).toEqual([
+                'mode', 'period', 'phase', 'min_brightness', 'max_brightness', 'duty_cycle',
+                'flash_count', 'flash_gap', 'fade_in_time', 'fade_out_time',
+            ]);
+            expect(animation.properties.mode.enum).toEqual(['steady', 'pulse', 'blink']);
+            expect(animation.properties.flash_count.minimum).toBe(1);
+            expect(animation.properties.flash_count.maximum).toBe(16);
+            expect(animation.properties.duty_cycle.exclusiveMinimum).toBe(0);
+        }
+
+        const navRed = readJsonc(path.join(SUB, 'light', 'red_port_navigation_light.json'));
+        const navGreen = readJsonc(path.join(SUB, 'light', 'green_starboard_navigation_light.json'));
+        expect(navRed.color[0]).toBeGreaterThan(navRed.color[1]);
+        expect(navGreen.color[1]).toBeGreaterThan(navGreen.color[0]);
+        expect(navRed.light_animation).toBeUndefined();
+        expect(navGreen.light_animation).toBeUndefined();
+
+        const turn = readJsonc(path.join(SUB, 'light', 'yellow_turn_signal_light.json'));
+        expect(turn.light_animation.mode).toBe('blink');
+        expect(turn.light_animation.period).toBe(0.7);
+        expect(turn.light_animation.duty_cycle).toBe(0.5);
+
+        for (const color of ['red', 'green', 'blue']) {
+            const pulse = readJsonc(path.join(SUB, 'light', 'rgb_pulse_' + color + '.json'));
+            expect(pulse.light_animation.mode).toBe('pulse');
+            expect(pulse.light_animation.period).toBe(3.0);
+        }
     });
 });

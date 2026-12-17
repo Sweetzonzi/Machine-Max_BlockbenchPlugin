@@ -196,7 +196,12 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //              定义数据）、joint_driver 静态 rotation_order 的默认值与语义说明；后两者
 //              不进 SPECS。内置包同步该提交的履带驱动定义 / 译名、上游粒子重制和
 //              control_groups 更新。
-const UPSTREAM_REVISION = '35f28e65e';
+//   b3c3b99be — 灯光动画包络：子系统静态 schema 的 light_static_attr 新增可选
+//              light_animation 对象（steady / pulse / blink，多脉冲 flash_count 与
+//              flash_gap、亮度上下限、duty_cycle、淡入淡出），属型号静态属性，不进
+//              SPECS；MoLang 查询文档补充 light 的 brightness 读数。内置包新增红舷灯、
+//              绿舷灯、黄色转向灯与 RGB 相位呼吸灯六份灯光定义，均不改变实例可编辑字段。
+const UPSTREAM_REVISION = 'b3c3b99be';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;
