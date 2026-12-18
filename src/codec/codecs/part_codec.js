@@ -1,5 +1,5 @@
 // 文件: src/codec/codecs/part_codec.js
-// 用途: Part 配置的 Codec 定义 — 9 字段（含 variants Either 简写）
+// 用途: Part 配置的 Codec 定义 — 10 字段（含 variants Either 简写）
 // 所属模块: MachineMax Blockbench 插件
 //
 // 数据链: SubPartCodec → VariantCodec.sub_parts → PartCodec.variants
@@ -29,6 +29,8 @@ function buildPartCodec(variantCodec) {
         icon:                         Codec.STRING.default(''),
 
         // ── 物理 ──
+        // 部件刚体的世界重力倍率：0 失重、大于 1 放大；不钳制区间，只要求有限。
+        gravity_factor:               Codec.FLOAT.default(1.0),
         vehicle_durability_rate:      Codec.FLOAT.default(0.8),
         vehicle_damage_rate:          Codec.FLOAT.default(1.0),
         vehicle_damage_rate_destroyed: Codec.FLOAT.default(0.1),
@@ -49,7 +51,7 @@ function buildPartCodec(variantCodec) {
 /**
  * PartCodec — 零件配置的序列化/反序列化 Codec（严格）
  *
- * 9 个字段，与 Java PartType.CODEC 一一对齐，不含 id / namespace 等运行时字段。
+ * 10 个字段，与 Java RegularPartType.CODEC 一一对齐，不含 id / namespace 等运行时字段。
  * 零件 ID 由文件名决定，不写入 JSON 体。
  *
  * encode 行为:

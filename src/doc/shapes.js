@@ -49,6 +49,7 @@ var VariantShape = Codec.record({
 
 var PartShape = Codec.record({
     icon:                           Codec.STRING.default(''),
+    gravity_factor:                 Codec.FLOAT.default(1.0),
     vehicle_durability_rate:        Codec.FLOAT.default(0.8),
     vehicle_damage_rate:            Codec.FLOAT.default(1.0),
     vehicle_damage_rate_destroyed:  Codec.FLOAT.default(0.1),
@@ -73,6 +74,7 @@ var VariantExportShape = Codec.record({
 
 var PartExportShape = Codec.record({
     icon:                           Codec.STRING.default(''),
+    gravity_factor:                 Codec.FLOAT.default(1.0),
     vehicle_durability_rate:        Codec.FLOAT.default(0.8),
     vehicle_damage_rate:            Codec.FLOAT.default(1.0),
     vehicle_damage_rate_destroyed:  Codec.FLOAT.default(0.1),

@@ -53,6 +53,10 @@
                 <input type="text" :value="currentPart.icon" @change="updatePartField('icon', $event.target.value)" class="mm-input" placeholder="machine_max:textures/icon/..." title="零件在物品栏和 UI 中显示的图标路径，如 machine_max:textures/icon/my_part.png" />
             </div>
             <div class="mm-field">
+                <label title="部件刚体的世界重力倍率：1.0 为正常重力，0 为失重，大于 1 放大重力。不限制在 0~1，只接受有限数值；普通零件处于组装骨架形态时在此倍率上再乘 0.1">重力系数</label>
+                <input type="number" :value="currentPart.gravity_factor" @change="updatePartField('gravity_factor', parseFloat($event.target.value))" class="mm-input" step="any" title="部件刚体的世界重力倍率：省略时为 1.0，0 为失重，大于 1 放大重力。不限制在 0~1，只接受有限数值；普通零件处于组装骨架形态时在此倍率上再乘 0.1" />
+            </div>
+            <div class="mm-field">
                 <label title="零件耐久度按此比例累加到载具总耐久度。设为 1.0 表示全部贡献给载具">耐久贡献</label>
                 <input type="number" :value="currentPart.vehicle_durability_rate" @change="updatePartField('vehicle_durability_rate', parseFloat($event.target.value) || 0)" class="mm-input" step="0.1" min="0" max="1" title="零件耐久度按此比例累加到载具总耐久度。1.0 = 全部贡献" />
             </div>

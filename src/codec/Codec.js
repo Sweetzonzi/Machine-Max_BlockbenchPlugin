@@ -298,22 +298,22 @@ var INT = createPrimitiveCodec(
 
 /**
  * @type {object} FLOAT codec
- * encode: 非 number → 报错
- * decode: 非 number → 报错
+ * encode: 非 number 或非有限数（NaN / ±Infinity）→ 报错
+ * decode: 非 number 或非有限数（NaN / ±Infinity）→ 报错
  */
-var FLOAT = createPrimitiveCodec(
-    function (v) {
-        if (typeof v !== 'number') {
-            throw new Error('Expected number, got ' + typeof v);
-        }
-        return v;
-    },
-    function (v) {
-        if (typeof v !== 'number') {
-            throw new Error('Expected number, got ' + typeof v);
-        }
-        return v;
+function expectFiniteFloat(v) {
+    if (typeof v !== 'number') {
+        throw new Error('Expected number, got ' + typeof v);
     }
+    if (!Number.isFinite(v)) {
+        throw new Error('Expected finite number, got ' + v);
+    }
+    return v;
+}
+
+var FLOAT = createPrimitiveCodec(
+    expectFiniteFloat,
+    expectFiniteFloat
 );
 
 /**

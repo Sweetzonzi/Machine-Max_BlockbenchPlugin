@@ -201,7 +201,12 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //              flash_gap、亮度上下限、duty_cycle、淡入淡出），属型号静态属性，不进
 //              SPECS；MoLang 查询文档补充 light 的 brightness 读数。内置包新增红舷灯、
 //              绿舷灯、黄色转向灯与 RGB 相位呼吸灯六份灯光定义，均不改变实例可编辑字段。
-const UPSTREAM_REVISION = 'b3c3b99be';
+//   095df2095 — 部件类型重力倍率：part_definition_schema 新增可选 `gravity_factor`
+//              （number，缺省 1.0，0 为失重，大于 1 放大重力；不钳制到 0~1，只要求
+//              有限数值），是实例可编辑字段，PartCodec / shapes / 零件面板同步；
+//              普通零件处于组装骨架形态时模组侧在此倍率上再乘 0.1，倍率本身与具体
+//              变体、子零件状态无关。其余 Java 改动、测试与 Pack_Template 副本不进快照。
+const UPSTREAM_REVISION = '095df2095';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;

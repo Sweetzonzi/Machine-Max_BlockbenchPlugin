@@ -10,7 +10,7 @@
 src/codec/
 ├── Codec.js                    # 核心组合子库：6 基元 + 3 字段规格 + 5 组合子（618行）
 ├── codecs/                     # 类型级 Codec 定义（8 个）
-│   ├── part_codec.js           # Part 配置（9 字段，含 variants Either 简写）
+│   ├── part_codec.js           # Part 配置（10 字段，含 variants Either 简写）
 │   ├── variant_codec.js        # Variant 配置
 │   ├── sub_part_codec.js       # SubPart 配置（含物理属性、碰撞箱、交互箱）
 │   ├── subsystem_codec.js      # 26 种子系统类型的独立 codec + 严格/加载两个 DispatchCodec（约 455 行）
@@ -41,7 +41,7 @@ src/codec/
 |------|----------|----------|------|
 | `Codec.STRING` | 类型断言 `string`（非 string 抛错） | 类型断言 `string` | 标识符、路径 |
 | `Codec.INT` | 类型断言整数 | 类型断言整数（不做截断） | 计数、等级 |
-| `Codec.FLOAT` | 类型断言 `number` | 类型断言 `number` | 比率、坐标 |
+| `Codec.FLOAT` | 类型断言有限 `number`（拒绝 NaN / ±Infinity） | 类型断言有限 `number` | 比率、坐标 |
 | `Codec.BOOL` | 类型断言 `boolean` | 类型断言 `boolean` | 开关标记 |
 | `Codec.ENUM(values)` | 值必须在枚举内 | 值必须在枚举内 | 有限取值 |
 | `Codec.ANY` | 透传 | 透传 | 任意 JSON（`overwrite` 等） |

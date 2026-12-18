@@ -151,7 +151,7 @@ P2 之后两个面板不再直接写配置；P3 之后计算属性也不写配�
 - **信号默认值已切换**：`subsystem_types.js` 的 `speed_outputs` / `gear_outputs` / 履带 `force_outputs` 等默认目标已改为 `['local','global']`（D19）；新建子系统不再产生 `subpart` / `vehicle` 无效目标。
 - **单子零件简写的落点错误**：`VariantCodec.sub_parts` 用 `Codec.either`，单对象会包成 `{ default: sp }`，而 schema 规定单子零件应落到 `sub_part.<ns>.main`；导出时 `default` 又满足 unwrap 条件，形成「内存 key 非法、文件形态却正确」的隐性错误（§5.3）。P2 未改 `either` 的 sub_parts 分支（P1 的 `projection.in` 已显式包 `sub_part.<ns>.main`）。
 - **默认名命名空间**：`generateDefaultName()` 省略 `context.namespace` 时落 `machine_max`（共享词汇），四类实体一致；`config.namespace` 只用于导出目录与图标地址，新建实体不跟它走（D32）。
-- **版本**：`package.json` / `bbplugin.json` 为 0.11.2。
+- **版本**：`package.json` / `bbplugin.json` 为 0.11.3。
 - **AGENTS.md** 多处行数已随 P2 更新；仍有少量历史文档（docs/11）保留 `core/operations.js` 的旧路径说明，以本文件为准。
 
 ---
@@ -182,14 +182,18 @@ src/doc/field_specs.generated.js（含 provenance）
 
 ### 3.2 快照状态与类型真值
 
-**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **583** 个文件；来源标记为上游提交 **`b3c3b99be`**。中英文各 90 份 schema JSON；内置 **19 materials / 29 connectors / 77 subsystems / 7 control_groups / 3 projectiles**；`sync-schemas --check`、`sync-builtin --check` 与 `gen-field-specs --check` 零漂移。
+**当前状态**：vendored 快照与 Machine-Max `Machine-Max_Builtin` 一致，共 **583** 个文件；来源标记为上游提交 **`095df2095`**。中英文各 90 份 schema JSON（`field_specs` 取 en_us，`source_sha256` 为 `d525b94ff663…`）；内置 **19 materials / 29 connectors / 77 subsystems / 7 control_groups / 3 projectiles**；`sync-schemas --check`、`sync-builtin --check` 与 `gen-field-specs --check` 零漂移。
 
-相对上一版插件快照（`35f28e65e`）同步的上游改动：
+相对上一版插件快照（`b3c3b99be`）同步的上游改动：
+
+- **部件类型重力系数（`095df2095`）**：`part_definition_schema.json` 新增可选 `gravity_factor`（`number`，缺省 `1.0`）：0 为失重，大于 1 放大重力；不钳制到 0~1，只接受有限数值。普通零件处于组装骨架形态时，模组侧在此倍率上再乘 0.1；倍率本身与变体、子零件状态无关。`PartCodec` 与 `doc/shapes` 用 `Codec.FLOAT.default(1.0)`（`Codec.FLOAT` 同时收紧为拒绝 NaN / ±Infinity），零件面板新增「重力系数」输入（`step="any"`、无 min/max，直接走 `ops.setField`）。`field_specs` 的 `part.gravity_factor` 是不带上下限的 `number`；缺省、0、负值与大于 1 的值均原样往返，等于 1.0 时导出省略。其余 Java 实现改动、上游测试与 Pack_Template 副本不进快照。
+
+**较早快照 `b3c3b99be`（插件 0.11.2）**：当时共 583 个文件、中英文各 90 份 schema JSON、内置 19 materials / 29 connectors / 77 subsystems / 7 control_groups / 3 projectiles。同步内容包括：
 
 - **灯光动画包络**：`light_static_attr.schema.json` 的 `light_animation` 对象块描述 `steady` / `pulse` / `blink` 包络，含 `period`、`phase`、`min_brightness`、`max_brightness`、`duty_cycle`、`flash_count`、`flash_gap`、`fade_in_time`、`fade_out_time`；属型号静态属性，不进 `field_specs`。`light` 子系统新增 MoLang 表现读数 `brightness`。
 - **内置灯光定义**：新增 RGB 相位呼吸灯 `rgb_pulse_red` / `rgb_pulse_green` / `rgb_pulse_blue`、红色左舷航行灯 `red_port_navigation_light`、绿色右舷航行灯 `green_starboard_navigation_light` 与黄色转向灯 `yellow_turn_signal_light`，均随内置包快照进入插件，不改变实例可编辑字段。
 
-**较早快照 `35f28e65e`（插件 0.11.1）**：当时共 577 个文件、中英文各 90 份 schema JSON、内置 19 materials / 29 connectors / 71 subsystems / 7 control_groups / 3 projectiles。同步内容包括：
+**更早快照 `35f28e65e`（插件 0.11.1）**：当时共 577 个文件、中英文各 90 份 schema JSON、内置 19 materials / 29 connectors / 71 subsystems / 7 control_groups / 3 projectiles。同步内容包括：
 
 - **履带驱动统一为 `track_driver`（`35f28e65e`）**：内置 `subsystems/track_drive/track_drive_heavy.json` 迁到 `subsystems/track_driver/track_driver_heavy.json`，静态 `type` 改为 `machine_max:track_driver`；中英 schema 的 `track_drive_*` / `track_driver_*` 文件与 `$schema`、`const`、`subsystem_dynamic_attr` / `subsystem_static_attr` 的枚举及 `if/then` 分支全部改名。`track_controller` 的默认信号目标改指 `left_track_driver` / `right_track_driver`；`en_us` 的轮驱 / 履带驱动译名由 Drive 统一为 Driver（中文保持「履带驱动」「轮驱动」），`track_controller` 的控制器名「Track Drive Controller」不改。插件登记、Codec、`field_specs` 与面板统一用规范 ID；`machine_max:track_drive` 只作为解码别名，`dispatch` 的 `aliases` 与工程加载的 `core/subsystem_aliases.js` 把旧类型归一为 `machine_max:track_driver`，写出一律规范值；旧工程引用已更名的内置型号 `machine_max:track_drive_heavy` 时一并迁移到 `machine_max:track_driver_heavy`，自定义定义 ID 不改写。
 - **命中箱可关联同零件其它子零件的子系统（`5928db389`）**：schema 的 `hit_box.subsystem` 描述改为在整个 Part（同变体全部子零件）解析，命中箱几何仍归自身子零件。插件引用解析、投影校验、模块校验、重命名 / 删除清理与面板候选全部按同一作用域处理；功率引用与子系统连接点仍只在所属子零件内解析，详见 §5.4 与 D34。

@@ -86,6 +86,7 @@ function createSubPart(overrides) {
 function createPart(overrides) {
     var part = {
         icon: '',
+        gravity_factor: 1,
         vehicle_durability_rate: 0.8,
         vehicle_damage_rate: 1,
         vehicle_damage_rate_destroyed: 0.1,

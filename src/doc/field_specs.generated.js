@@ -3,7 +3,7 @@
 /**
  * 本文件由 scripts/gen-field-specs.js 自动生成，不要手工编辑。
  * 数据源：src/builtin/builtin/machine_max/docs/en_us/schemas
- * 上游快照：Machine-Max@b3c3b99be
+ * 上游快照：Machine-Max@095df2095
  * 重新生成：node scripts/gen-field-specs.js
  * 漂移检查：node scripts/gen-field-specs.js --check
  */
@@ -12,9 +12,9 @@ const PROVENANCE = {
     "generator_version": 1,
     "source_locale": "en_us",
     "source_root": "src/builtin/builtin/machine_max/docs/en_us/schemas",
-    "source_revision": "b3c3b99be",
+    "source_revision": "095df2095",
     "source_files": 90,
-    "source_sha256": "d2d842a8bfc81405e7713bd284b07f91ef90e8cbc2735fd5607385aeabe32c58",
+    "source_sha256": "d525b94ff663e48604391a6474741e25e5b59ab73087431ed0582c5bc8789a25",
     "generated_from": "machine_max builtin JSON Schema"
 };
 
@@ -30,6 +30,10 @@ const SPECS = {
             "icon": {
                 "type": "string",
                 "references": "resource"
+            },
+            "gravity_factor": {
+                "type": "number",
+                "integer": false
             },
             "vehicle_durability_rate": {
                 "type": "number",
