@@ -206,7 +206,23 @@ const OUTPUT = path.join(REPO_ROOT, OUTPUT_REL);
 //              有限数值），是实例可编辑字段，PartCodec / shapes / 零件面板同步；
 //              普通零件处于组装骨架形态时模组侧在此倍率上再乘 0.1，倍率本身与具体
 //              变体、子零件状态无关。其余 Java 改动、测试与 Pack_Template 副本不进快照。
-const UPSTREAM_REVISION = '095df2095';
+//   f4dc09a70+worktree — 观瞄目标获取能力（P1 配置）：
+//              1) 座位动态属性新增可选 `targeting` 覆盖块（上游
+//                 SeatSubsystemAttr 的 Optional<ViewpointTargeting>）：省略时沿用型号
+//                 定义，写了就整块覆盖；`search_range` 必填且有限为正，
+//                 `identify_range` / `lock_range` 可选（各自缺省表示不具备该能力，存在时
+//                 为正且不得大于 search_range），`night_vision` 缺省 0、范围 [0,1]，
+//                 `reference_silhouette_area` 缺省 2.0、有限为正；对象
+//                 additionalProperties:false。它是 26 种类型里唯一新增的实例字段，
+//                 SeatCodec / subsystem_types 的面板编辑器 / collectIssues 同步适配；
+//              2) 相机、炮镜与座位的静态 schema 也新增同名 `targeting` 块（型号定义
+//                 默认能力），内置 camera/sight 型号与部分车包写入标定值；静态属性与
+//                 其它内容包不进 field_specs，快照只收内置包；
+//              3) 溯源取 HEAD f4dc09a70 + 当时尚未提交的工作树改动（座位动态 schema
+//                 的 targeting 与静态 schema 的最终说明都在工作树里），故标 +worktree；
+//                 其余同周期提交（目标锁定 HUD、瞄准跟踪、入射速度推定、设计文档与
+//                 prototype）不改变内置包 schema / 实例字段。
+const UPSTREAM_REVISION = 'f4dc09a70+worktree';
 
 // 递归 $ref 允许展开的层数；condition 的 and/or/not 是自引用，超过后按 any 处理。
 const MAX_REF_DEPTH = 8;
@@ -236,6 +252,11 @@ const SIDE_EFFECTS = {
 // 顶层条目是 kind.field；子系统内部的子块写成 subsystem.<类型 ID>.字段.子字段。
 const OPTIONAL_NULLABLE = new Set([
     'subsystem.allow_use_items',
+    // 座位安装级目标获取能力覆盖：整块可选，缺省 null = 沿用型号定义。
+    'subsystem.targeting',
+    // ViewpointTargeting 的识别 / 锁定距离是 Optional<Float>，null = 不具备该能力。
+    'subsystem.machine_max:seat.targeting.identify_range',
+    'subsystem.machine_max:seat.targeting.lock_range',
     'subsystem.machine_max:regen_ammo_rack.belt_definition.container_id',
     'subsystem.machine_max:regen_ammo_rack.belt_definition.recharge',
 ]);

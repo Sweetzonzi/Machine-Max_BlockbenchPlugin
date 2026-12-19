@@ -40,7 +40,8 @@ const WheelDriverCodec = Codec.record({
  * SeatCodec — 座位
  * 字段: definition, locator, control_group_preset, passenger_num_outputs,
  *       camera_discovery_targets, loader_discovery_inputs, interact_inputs,
- *       dismount_locators, first_hud_layout, third_hud_layout, allow_use_items
+ *       dismount_locators, first_hud_layout, third_hud_layout, allow_use_items,
+ *       targeting
  *
  * dismount_locators 为有序的下车定位器名称列表（列表顺序即优先级），
  * 空列表表示该座位未声明下车点。
@@ -53,7 +54,68 @@ const WheelDriverCodec = Codec.record({
  * 的 views.first_hud_layout / views.third_hud_layout / allow_use_items。
  * 字符串用 '' 表示省略；allow_use_items 必须三态（null=省略），否则型号定义
  * 为 true 时无法用 false 覆盖。
+ *
+ * targeting 是上游可选的目标获取能力安装级覆盖（Optional<ViewpointTargeting>）：
+ * 缺省（内部 null）表示沿用型号定义里的 targeting，型号也没写就是纯观察视点；
+ * 一旦写了就是完整覆盖（不与型号逐字段合并），search_range 必填。
  */
+const ViewpointTargetingCodec = Codec.record({
+    search_range:              Codec.FLOAT.field(),
+    identify_range:            Codec.FLOAT.nullable(),
+    lock_range:                Codec.FLOAT.nullable(),
+    night_vision:              Codec.FLOAT.default(0),
+    reference_silhouette_area: Codec.FLOAT.default(2.0),
+});
+
+// 与上游 ViewpointTargeting.fromRaw / 构造器同口径：距离与参考面积是有限正数，
+// 夜视位于 [0,1]，识别 / 锁定距离可选且不得超过发现距离。单字段由 field_specs
+// 再做一遍值校验；这里的错误信息标出具体字段，便于严格导入 / 编码试跑定位。
+function assertViewpointTargeting(value, path) {
+    var prefix = (path ? path + ': ' : '') + 'targeting.';
+    function requirePositive(field) {
+        if (!(typeof value[field] === 'number' && isFinite(value[field]) && value[field] > 0)) {
+            throw new Error(prefix + field + ' must be a finite number greater than 0, got ' + value[field]);
+        }
+    }
+    requirePositive('search_range');
+    var optionalRanges = ['identify_range', 'lock_range'];
+    for (var i = 0; i < optionalRanges.length; i++) {
+        var field = optionalRanges[i];
+        if (value[field] === null || value[field] === undefined) continue;
+        requirePositive(field);
+        if (value[field] > value.search_range) {
+            throw new Error(prefix + field + ' must not exceed search_range, got '
+                + value[field] + ' > ' + value.search_range);
+        }
+    }
+    if (!(typeof value.night_vision === 'number' && isFinite(value.night_vision)
+        && value.night_vision >= 0 && value.night_vision <= 1)) {
+        throw new Error(prefix + 'night_vision must be a finite number in [0, 1], got ' + value.night_vision);
+    }
+    requirePositive('reference_silhouette_area');
+}
+
+const decodeViewpointTargeting = ViewpointTargetingCodec.decode;
+ViewpointTargetingCodec.decode = function (raw, path) {
+    var decoded = decodeViewpointTargeting.call(this, raw, path);
+    assertViewpointTargeting(decoded, path);
+    return decoded;
+};
+const encodeViewpointTargeting = ViewpointTargetingCodec.encode;
+ViewpointTargetingCodec.encode = function (obj, path) {
+    var encoded = encodeViewpointTargeting.call(this, obj, path);
+    if (encoded) {
+        // 默认值 / 省略的可选能力在编码结果里被跳过，校验时补回语义默认值。
+        assertViewpointTargeting(Object.assign({
+            identify_range: null,
+            lock_range: null,
+            night_vision: 0,
+            reference_silhouette_area: 2.0,
+        }, encoded), path);
+    }
+    return encoded;
+};
+
 const SeatCodec = Codec.record({
     definition:               Codec.STRING.field(),
     locator:                  Codec.STRING.default(''),
@@ -66,6 +128,7 @@ const SeatCodec = Codec.record({
     first_hud_layout:         Codec.STRING.default(''),
     third_hud_layout:         Codec.STRING.default(''),
     allow_use_items:          Codec.BOOL.nullable(),
+    targeting:                ViewpointTargetingCodec.nullable(),
 });
 
 /**
@@ -470,6 +533,7 @@ if (typeof module !== 'undefined' && module.exports) {
         EngineCodec,
         WheelDriverCodec,
         SeatCodec,
+        ViewpointTargetingCodec,
         GearboxCodec,
         CarControllerCodec,
         MotorCodec,

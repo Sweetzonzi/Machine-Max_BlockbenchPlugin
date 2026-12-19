@@ -67,7 +67,7 @@ const BASELINE = {
     '2.3.fs_path_require.files': 14,
     '2.3.write_file_sync.calls': 8,
     '2.3.write_file_sync.files': 4,
-    '2.4.validation.error_points': 26,
+    '2.4.validation.error_points': 27,
     '2.4.validation.warning_points': 13,
     '2.4.validation.warning_codes': 10,
 };

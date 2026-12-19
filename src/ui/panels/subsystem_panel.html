@@ -272,6 +272,69 @@
                 {{ config[field.field] === true ? '启用' : '关闭（缺省）' }}
             </label>
 
+            <!-- 座位目标获取能力覆盖（viewpoint_targeting_editor）：可选块，null = 沿用型号定义 -->
+            <div v-else-if="field.editor === 'viewpoint_targeting_editor'" class="mm-targeting-editor">
+                <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:#ccc;cursor:pointer">
+                    <input type="checkbox"
+                        :checked="isTargetingEnabled(field.field)"
+                        @change="onTargetingToggle(field.field, $event.target.checked)" />
+                    覆盖型号定义的目标获取能力
+                </label>
+                <div v-if="!isTargetingEnabled(field.field)" class="mm-element-info" style="font-size:10px;color:#888;margin-top:3px">
+                    未覆盖：沿用型号定义的 targeting；型号未声明时为纯观察视点（不发现、不识别、不锁定）
+                </div>
+                <div v-else style="margin-top:5px">
+                    <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+                        <span style="font-size:10px;color:#aaa;width:80px" title="search_range">发现距离 *</span>
+                        <input type="number" class="mm-input" style="flex:1;min-width:70px;font-size:11px;text-align:right"
+                            step="any" min="0"
+                            :value="targetingInputValue(field.field, 'search_range')"
+                            @change="onTargetingNumberChange(field.field, 'search_range', $event)"
+                            placeholder="必填，大于 0" title="search_range：发现距离上限（格），必填，有限且大于 0" />
+                        <span style="font-size:10px;color:#888;width:22px">格</span>
+                    </div>
+                    <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+                        <span style="font-size:10px;color:#aaa;width:80px" title="identify_range">识别距离</span>
+                        <input type="number" class="mm-input" style="flex:1;min-width:70px;font-size:11px;text-align:right"
+                            step="any" min="0"
+                            :value="targetingInputValue(field.field, 'identify_range')"
+                            @change="onTargetingNumberChange(field.field, 'identify_range', $event)"
+                            placeholder="留空表示不识别" title="identify_range：识别距离上限（格）；留空表示不具备识别能力，填写时为正且不得大于发现距离" />
+                        <span style="font-size:10px;color:#888;width:22px">格</span>
+                    </div>
+                    <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+                        <span style="font-size:10px;color:#aaa;width:80px" title="lock_range">锁定距离</span>
+                        <input type="number" class="mm-input" style="flex:1;min-width:70px;font-size:11px;text-align:right"
+                            step="any" min="0"
+                            :value="targetingInputValue(field.field, 'lock_range')"
+                            @change="onTargetingNumberChange(field.field, 'lock_range', $event)"
+                            placeholder="留空表示不锁定" title="lock_range：锁定获取距离上限（格）；留空表示不能锁定，填写时为正且不得大于发现距离" />
+                        <span style="font-size:10px;color:#888;width:22px">格</span>
+                    </div>
+                    <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+                        <span style="font-size:10px;color:#aaa;width:80px" title="night_vision">夜视补偿</span>
+                        <input type="number" class="mm-input" style="flex:1;min-width:70px;font-size:11px;text-align:right"
+                            step="0.05" min="0" max="1"
+                            :value="targetingInputValue(field.field, 'night_vision')"
+                            @change="onTargetingNumberChange(field.field, 'night_vision', $event)"
+                            placeholder="0（无补偿）" title="night_vision：低光补偿比例，范围 0 到 1，缺省 0；留空恢复 0" />
+                        <span style="font-size:10px;color:#888;width:22px">0–1</span>
+                    </div>
+                    <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+                        <span style="font-size:10px;color:#aaa;width:80px" title="reference_silhouette_area">参考面积</span>
+                        <input type="number" class="mm-input" style="flex:1;min-width:70px;font-size:11px;text-align:right"
+                            step="any" min="0"
+                            :value="targetingInputValue(field.field, 'reference_silhouette_area')"
+                            @change="onTargetingNumberChange(field.field, 'reference_silhouette_area', $event)"
+                            placeholder="2.0" title="reference_silhouette_area：本观察者的参考投影面积（格²），有限且大于 0，缺省 2.0；留空恢复 2.0" />
+                        <span style="font-size:10px;color:#888;width:22px">格²</span>
+                    </div>
+                    <span class="mm-element-info" style="font-size:10px;color:#888;display:block;line-height:1.45">
+                        安装级整块覆盖型号定义：只发现（仅填发现距离）或同时赋予识别 / 锁定；识别与锁定彼此独立，均不得超过发现距离。这里不声明视场。
+                    </span>
+                </div>
+            </div>
+
             <!-- 文本输入 -->
             <input v-else-if="field.editor === 'text_input'" type="text" class="mm-input"
                 :value="config[field.field]"

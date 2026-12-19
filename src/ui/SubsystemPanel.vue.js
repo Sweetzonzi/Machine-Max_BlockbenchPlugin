@@ -9,7 +9,7 @@
  * 支持编辑器类型：definition_selector, locator_selector, locator_list, connector_selector,
  * enum_selector, power_target, power_outputs_map, signal_targets,
  * text_input, json_textarea, control_group_selector,
- * channel_list, belt_definition_editor.
+ * channel_list, belt_definition_editor, viewpoint_targeting_editor.
  */
 var ssTypes = require('../core/subsystem_types.js');
 var {
@@ -20,6 +20,27 @@ var { showToast } = require('../utils/notify.js');
 var fieldIssues = require('./components/field_issues.js');
 
 var log = createLogger('SubsystemPanel');
+
+/**
+ * 勾选“覆盖型号定义的目标获取能力”时的最小初始覆盖：只给必填的发现距离，
+ * 不默认赋予识别 / 锁定能力；夜视 0、参考面积 2.0 与上游缺省值一致。
+ * 与 ViewpointTargetingCodec.decode 后的内部形状保持一致（可选能力用 null）。
+ */
+var TARGETING_DEFAULTS = {
+    search_range: 64,
+    identify_range: null,
+    lock_range: null,
+    night_vision: 0,
+    reference_silhouette_area: 2.0,
+};
+
+function isPlainObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function targetingNumberText(value) {
+    return (typeof value === 'number' && isFinite(value)) ? String(value) : '';
+}
 
 /**
  * 组件选项。所有写配置的入口都通过 field-change 上抛给 App → ops.setField，
@@ -523,6 +544,151 @@ var MM_SUBSYSTEM_PANEL_OPTIONS = {
                 // 解析失败不写配置，但要给出反馈：否则作者会以为已经保存
                 showToast('JSON 解析失败，未写入：' + (err && err.message ? err.message : field), 'error');
             }
+        },
+
+        // ─── 座位目标获取能力覆盖编辑器（viewpoint_targeting_editor）────────
+        //
+        // 上游 seat.targeting 是 Optional<ViewpointTargeting>：null = 沿用型号定义
+        // （型号也未声明即纯观察视点），对象 = 安装位整块覆盖型号默认能力。
+        // 面板只写合法数值：空的可选能力写 null；默认值字段清空恢复缺省；
+        // 跨字段上限（识别 / 锁定不得超过发现）与上游一致，在写入前拦住并提示。
+
+        /**
+         * 读取安装级覆盖并归一成可编辑形状；未覆盖返回 null。
+         * 非法形状不猜测，留空显示；已有合法数值原样保留。
+         * @param {string} field - targeting
+         * @returns {Object|null}
+         */
+        getTargeting: function (field) {
+            var val = this.config[field];
+            if (!isPlainObject(val)) return null;
+            var out = Object.assign({}, val);
+            out.search_range = (typeof val.search_range === 'number' && isFinite(val.search_range))
+                ? val.search_range : null;
+            out.identify_range = (typeof val.identify_range === 'number' && isFinite(val.identify_range))
+                ? val.identify_range : null;
+            out.lock_range = (typeof val.lock_range === 'number' && isFinite(val.lock_range))
+                ? val.lock_range : null;
+            out.night_vision = (typeof val.night_vision === 'number' && isFinite(val.night_vision))
+                ? val.night_vision : 0;
+            out.reference_silhouette_area = (typeof val.reference_silhouette_area === 'number'
+                && isFinite(val.reference_silhouette_area)) ? val.reference_silhouette_area : 2.0;
+            return out;
+        },
+        /** 是否已设置安装级覆盖（存在 targeting 对象） */
+        isTargetingEnabled: function (field) {
+            return this.getTargeting(field) !== null;
+        },
+        /** 数值输入框的显示文本；可选能力未启用（null）显示空串 */
+        targetingInputValue: function (field, key) {
+            var targeting = this.getTargeting(field);
+            return targeting ? targetingNumberText(targeting[key]) : '';
+        },
+        /**
+         * 启用 / 取消安装级覆盖：启用写入最小合法初值（仅发现能力），
+         * 取消写 null（移除覆盖，回到沿用型号定义）。
+         */
+        onTargetingToggle: function (field, enabled) {
+            if (enabled) {
+                this.onFieldChange(field, Object.assign({}, TARGETING_DEFAULTS));
+            } else {
+                this.onFieldChange(field, null);
+            }
+        },
+        /**
+         * 提交一个数值子字段。顺序：
+         *   - 识别 / 锁定距离留空 → null（不具备该能力，上游 Optional.empty）
+         *   - 夜视 / 参考面积留空 → 恢复缺省 0 / 2.0
+         *   - 必填的发现距离留空或非有限数 → 拒绝并还原输入框
+         *   - 单字段范围：距离与参考面积有限为正，夜视 [0,1]
+         *   - 跨字段：identify_range / lock_range 不得大于 search_range
+         * @param {string} field - targeting
+         * @param {string} key - 子字段名
+         * @param {Event} event - change 事件（取 target.value，失败时还原）
+         */
+        onTargetingNumberChange: function (field, key, event) {
+            var input = event && event.target ? event.target : null;
+            var rawText = String(input ? input.value : '').trim();
+            var current = this.getTargeting(field) || Object.assign({}, TARGETING_DEFAULTS);
+            var previous = current[key];
+            var reject = function (message) {
+                showToast(message, 'error');
+                if (input) input.value = targetingNumberText(previous);
+            };
+
+            if (rawText === '') {
+                if (key === 'identify_range' || key === 'lock_range') {
+                    var cleared = Object.assign({}, current);
+                    cleared[key] = null;
+                    this.onFieldChange(field, cleared);
+                    return;
+                }
+                if (key === 'night_vision') {
+                    var noNightVision = Object.assign({}, current);
+                    noNightVision[key] = 0;
+                    this.onFieldChange(field, noNightVision);
+                    return;
+                }
+                if (key === 'reference_silhouette_area') {
+                    var defaultArea = Object.assign({}, current);
+                    defaultArea[key] = 2.0;
+                    this.onFieldChange(field, defaultArea);
+                    return;
+                }
+                reject('发现距离（search_range）必填，不能为空；有限且大于 0');
+                return;
+            }
+
+            var value = Number(rawText);
+            if (!isFinite(value)) {
+                reject('请输入有限的数字');
+                return;
+            }
+            if (key === 'search_range' && value <= 0) {
+                reject('发现距离（search_range）必须是大于 0 的有限数');
+                return;
+            }
+            if (key === 'identify_range' && value <= 0) {
+                reject('识别距离（identify_range）必须是大于 0 的有限数，留空表示不识别');
+                return;
+            }
+            if (key === 'lock_range' && value <= 0) {
+                reject('锁定距离（lock_range）必须是大于 0 的有限数，留空表示不锁定');
+                return;
+            }
+            if (key === 'night_vision' && (value < 0 || value > 1)) {
+                reject('夜视补偿（night_vision）必须在 0 到 1 之间');
+                return;
+            }
+            if (key === 'reference_silhouette_area' && value <= 0) {
+                reject('参考投影面积（reference_silhouette_area）必须是大于 0 的有限数');
+                return;
+            }
+
+            // 跨字段上限：识别 / 锁定距离禁止超过发现距离（上游 ViewpointTargeting.fromRaw）
+            if (key === 'identify_range' || key === 'lock_range') {
+                if (typeof current.search_range === 'number' && value > current.search_range) {
+                    reject(key + ' 不得大于 search_range（' + current.search_range + '）');
+                    return;
+                }
+            } else if (key === 'search_range') {
+                var tooLong = [];
+                if (typeof current.identify_range === 'number' && current.identify_range > value) {
+                    tooLong.push('识别距离（identify_range=' + current.identify_range + '）');
+                }
+                if (typeof current.lock_range === 'number' && current.lock_range > value) {
+                    tooLong.push('锁定距离（lock_range=' + current.lock_range + '）');
+                }
+                if (tooLong.length > 0) {
+                    reject('发现距离（search_range）不能小于现有的' + tooLong.join('、')
+                        + '；请先调低对应距离');
+                    return;
+                }
+            }
+
+            var next = Object.assign({}, current);
+            next[key] = value;
+            this.onFieldChange(field, next);
         },
     },
 };

@@ -474,6 +474,50 @@ function _collectBasicAiLegacyOrientIssue(partId, vName, spKey, ssName, ss, prob
 }
 
 /**
+ * 座位安装级目标获取能力覆盖（`seat.targeting`）的跨字段约束。
+ *
+ * 上游 `ViewpointTargeting.fromRaw` 在字段级校验之外还要求
+ * `identify_range <= search_range` 且 `lock_range <= search_range`：识别与锁定都以发现
+ * 为前提，两个可选能力彼此没有大小关系，但都不得超过发现距离。违反时 upstream codec
+ * 返回错误，整份零件定义无法解码；插件按 error 报出并定位到具体子字段。
+ * 单字段的正数 / 有限值 / 夜视 [0,1] / 参考面积为正由 Codec 与 `field_specs` 把关，
+ * 这里只在两端都是有限数值时判跨字段上限，不重复报类型错误。
+ *
+ * 仅座位在安装级有 `targeting`；其余视点类型的 `targeting` 属于型号静态属性，
+ * 不进入实例树。
+ *
+ * @param {string} partId
+ * @param {string} vName
+ * @param {string} spKey
+ * @param {string} ssName - 子系统 key
+ * @param {object} ss - 子系统配置
+ * @param {Array} problems
+ */
+function _collectViewpointTargetingIssues(partId, vName, spKey, ssName, ss, problems) {
+    if (!_isObject(ss) || ss.type !== 'machine_max:seat' || !_isObject(ss.targeting)) return;
+    var targeting = ss.targeting;
+    var search = targeting.search_range;
+    if (typeof search !== 'number' || !isFinite(search)) return;
+    var ranges = [
+        { field: 'identify_range', label: '识别距离' },
+        { field: 'lock_range', label: '锁定距离' },
+    ];
+    ranges.forEach(function (range) {
+        var value = targeting[range.field];
+        if (typeof value !== 'number' || !isFinite(value) || value <= search) return;
+        problems.push(_makeProblem(
+            'error', CODES.VIEWPOINT_TARGETING_RANGE_INVALID,
+            '子系统 "' + ssName + '" 在零件 "' + partId + '"/' + vName + ' 子零件 "' + spKey
+            + '" 的目标获取能力覆盖（targeting）里，' + range.label + ' ' + range.field + '=' + value
+            + ' 大于发现距离 search_range=' + search + '；上游 ViewpointTargeting 要求 '
+            + range.field + ' 不得大于 search_range，否则整份零件定义会被拒绝解码。'
+            + '请把 ' + range.field + ' 调到不大于 search_range，或调大 search_range',
+            _mkPath('subsystem', partId, vName, spKey, ssName, null, 'targeting.' + range.field)
+        ));
+    });
+}
+
+/**
  * 视点发现表（`camera_discovery_targets`，座位与武器控制器）的取值域与频道。
  *
  * 这张表决定座位 / 火控能发现哪些视点，上游 `AbstractSubsystem#resolveViewpoints`
@@ -857,6 +901,9 @@ function collectIssues(config) {
 
                     // 安装级残留的目标关系表（上游已搬到型号静态属性）
                     _collectBasicAiLegacyOrientIssue(partId, vName, spKey, ssName, ss, problems);
+
+                    // 座位安装级目标获取能力覆盖：识别 / 锁定距离不得超过发现距离
+                    _collectViewpointTargetingIssues(partId, vName, spKey, ssName, ss, problems);
                 }
 
                 // 锁扣的独占约束：内部连接点、同一端点上的两个锁扣

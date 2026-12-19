@@ -3,7 +3,7 @@
 /**
  * 本文件由 scripts/gen-field-specs.js 自动生成，不要手工编辑。
  * 数据源：src/builtin/builtin/machine_max/docs/en_us/schemas
- * 上游快照：Machine-Max@095df2095
+ * 上游快照：Machine-Max@f4dc09a70+worktree
  * 重新生成：node scripts/gen-field-specs.js
  * 漂移检查：node scripts/gen-field-specs.js --check
  */
@@ -12,9 +12,9 @@ const PROVENANCE = {
     "generator_version": 1,
     "source_locale": "en_us",
     "source_root": "src/builtin/builtin/machine_max/docs/en_us/schemas",
-    "source_revision": "095df2095",
+    "source_revision": "f4dc09a70+worktree",
     "source_files": 90,
-    "source_sha256": "d525b94ff663e48604391a6474741e25e5b59ab73087431ed0582c5bc8789a25",
+    "source_sha256": "f83c33ebbbc8a7fef96a091ba674d75bf1cf8df6d63665c271a86c55885c54ab",
     "generated_from": "machine_max builtin JSON Schema"
 };
 
@@ -1022,6 +1022,42 @@ const SPECS = {
                 },
                 "allow_use_items": {
                     "type": "boolean",
+                    "nullable": true
+                },
+                "targeting": {
+                    "type": "object",
+                    "properties": {
+                        "reference_silhouette_area": {
+                            "type": "number",
+                            "integer": false,
+                            "exclusiveMinimum": 0
+                        },
+                        "search_range": {
+                            "type": "number",
+                            "integer": false,
+                            "exclusiveMinimum": 0,
+                            "required": true
+                        },
+                        "identify_range": {
+                            "type": "number",
+                            "integer": false,
+                            "exclusiveMinimum": 0,
+                            "nullable": true
+                        },
+                        "lock_range": {
+                            "type": "number",
+                            "integer": false,
+                            "exclusiveMinimum": 0,
+                            "nullable": true
+                        },
+                        "night_vision": {
+                            "type": "number",
+                            "integer": false,
+                            "minimum": 0,
+                            "maximum": 1
+                        }
+                    },
+                    "additionalProperties": false,
                     "nullable": true
                 }
             },

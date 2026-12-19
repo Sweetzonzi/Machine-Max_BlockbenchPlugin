@@ -48,6 +48,7 @@ var CODES = {
     HIT_BOX_MODULE_WITHOUT_SUBSYSTEM: 'hit_box_module_without_subsystem', // 碰撞箱填了 module 但没关联子系统
     INTERACT_BOX_CONDITION_LEGACY_ENUM: 'interact_box_condition_legacy_enum', // 交互区 condition 仍是旧逻辑枚举（上游已改为 MoLang 表达式）
     BASIC_AI_ORIENT_LEGACY: 'basic_ai_orient_legacy',     // basic_ai 安装级还留着目标关系表（上游已搬到型号静态属性，不再导出）
+    VIEWPOINT_TARGETING_RANGE_INVALID: 'viewpoint_targeting_range_invalid', // 座位安装级 targeting 的识别/锁定距离大于发现距离（上游 ViewpointTargeting 拒绝解码）
     VIEWPOINT_DISCOVERY_NOT_VIEWPOINT: 'viewpoint_discovery_not_viewpoint', // 视点发现目标指向的不是 camera / sight（按名解析不报错，但发现结果只留视点）
     VIEWPOINT_DISCOVERY_DEFAULT_CHANNEL: 'viewpoint_discovery_default_channel', // 视点发现频道写成 camera_sight（视点未声明时的默认值，等于全车所有视点）
     VIEWPOINT_DISCOVERY_CHANNEL_UNDECLARED: 'viewpoint_discovery_channel_undeclared', // 广播线路的频道没有一台 camera / sight 声明（永远命中不了）

@@ -70,6 +70,7 @@ src/services/
 - **三类名字（子系统 / 连接点 / 交互区）的唯一性按 Part 判**：`_collectNameConflicts` 一次遍历全部子零件、三类名字共用一张表，报 `duplicate_name`（error）。上游解码期同样判重，重名会让整份零件定义在双端消失。
 - **加载会原样保留坏节点**（`doc/load.js`）：遍历配置时不要假设 `parts[x]` / `variants[x]` / `sub_parts[x]` / 容器是对象，用 `_isObject` 先判形状并按条目报问题，不要抛异常。
 - **上游搬走字段后留下的安装级残值只提示**：`basic_ai` 的 `orient`（目标关系表）在上游 `4fecc6f7` 起归型号静态属性，工程里可能还留着；`_collectBasicAiLegacyOrientIssue` 按「键存在即残留」报 warning `basic_ai_orient_legacy`。它不在 schema 里，`validateTree` 不会当未知字段拦，`BasicAiCodec.encode` 也不写——所以只有这条 warning 能让作者知道规则已不生效（导出不阻断）。
+- **座位安装级目标获取能力覆盖的跨字段上限**：`seat.targeting`（`f4dc09a70+worktree` 起，可选对象，`null` = 沿用型号定义）里 `identify_range` / `lock_range` 各自可选且彼此独立，但存在时都不得大于 `search_range`。上游 `ViewpointTargeting.fromRaw` 违反即拒绝解码整份零件定义，`_collectViewpointTargetingIssues` 报 error `viewpoint_targeting_range_invalid` 并分别定位到 `targeting.identify_range` / `targeting.lock_range`；单字段的有限正数、夜视 `[0,1]`、参考面积为正与额外字段由 `SeatCodec` 的嵌套 `ViewpointTargetingCodec` 与 `field_specs` 把关，不重复报。
 - 新增服务后同步 `docs/13` §8 与根 `AGENTS.md` 的导入图。
 - 图标生成是独立写盘用例：`icon_generator` 不写 `_uiState`、不 toast、不刷新；字段更新由 UI 在写盘成功后调用 `ops.setPartIcons`。零件路径逐条用 `keys.isSafePartId`，不能复用整包 `assertSafePartIds`。
 

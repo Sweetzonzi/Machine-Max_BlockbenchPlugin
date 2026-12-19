@@ -171,6 +171,9 @@ var SUBSYSTEM_TYPES = [
             { field: 'loader_discovery_inputs', label: '装载方发现频道', editor: 'channel_list', required: false, defaultValue: [] },
             { field: 'interact_inputs',         label: '额外交互输入频道', editor: 'channel_list', required: false, defaultValue: [] },
             { field: 'dismount_locators',       label: '下车定位器（按优先级）', editor: 'locator_list', required: false, defaultValue: [] },
+            // 目标获取能力的安装级覆盖（上游可选对象，null = 沿用型号定义；型号也没有则纯观察）。
+            // 新建 / 未覆盖时不预置能力；面板勾选后才写入完整覆盖块。
+            { field: 'targeting',               label: '目标获取能力覆盖', editor: 'viewpoint_targeting_editor', required: false, defaultValue: null },
         ],
     },
     {
@@ -572,6 +575,7 @@ var EDITOR_LABELS = {
     channel_list: '服务频道列表编辑器',
     channel_number_map: '频道数值映射编辑器',
     belt_definition_editor: '交付规格编辑器',
+    viewpoint_targeting_editor: '视点目标获取能力编辑器',
 };
 
 /**

@@ -12,6 +12,7 @@ const generated = require('../../src/doc/field_specs.generated.js');
 const validate = require('../../src/doc/validate.js');
 const ops = require('../../src/ops/index.js');
 const helpers = require('../helpers.js');
+const { UPSTREAM_REVISION } = require('../../scripts/gen-field-specs.js');
 
 const FINITE_FACTORS = [0, 0.25, 1, 2, 3.25, 100, -0.5];
 const NON_DEFAULT_FACTORS = [0, 0.25, 2, 3.25, 100, -0.5];
@@ -26,7 +27,7 @@ describe('part.gravity_factor（上游 095df2095）', () => {
         expect(spec).not.toHaveProperty('exclusiveMinimum');
         expect(spec).not.toHaveProperty('exclusiveMaximum');
         // 缺省值不进字段规格；PartCodec / shapes 用 1.0。
-        expect(generated.PROVENANCE.source_revision).toBe('095df2095');
+        expect(generated.PROVENANCE.source_revision).toBe(UPSTREAM_REVISION);
     });
 
     test('PartCodec / PartLoadCodec：缺省 1.0，有限值原样往返，等于默认值时导出省略', () => {
